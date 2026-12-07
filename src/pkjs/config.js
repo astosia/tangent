@@ -268,7 +268,249 @@ module.exports = [
           { "label": "Pebble app complication 2", "value": "17" },
           { "label": "Pebble app complication 3", "value": "18" },
           { "label": "Pebble app complication 4", "value": "19" },
-          { "label": "Pebble app complication 5", "value": "20" }
+          { "label": "Pebble app complication 5", "value": "20" },
+          { "label": "Plugin reading (choose below)", "value": "21" }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotItemB1",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Top: then",
+        "description": "A second item on the same line",
+        "defaultValue": "0",
+        "options": [
+          {
+            "label": "Nothing more",
+            "value": "0"
+          },
+          {
+            "label": "Date",
+            "value": "12"
+          },
+          {
+            "label": "Time (digital)",
+            "value": "1"
+          },
+          {
+            "label": "Sunrise",
+            "value": "4"
+          },
+          {
+            "label": "Sunset",
+            "value": "5"
+          },
+          {
+            "label": "Next sunrise or sunset",
+            "value": "6"
+          },
+          {
+            "label": "Steps today",
+            "value": "2"
+          },
+          {
+            "label": "Watch Battery",
+            "value": "3"
+          },
+          {
+            "label": "Phone battery",
+            "value": "15"
+          },
+          {
+            "label": "Current weather (icon & temperature)",
+            "value": "13"
+          },
+          {
+            "label": "Forecast high | low",
+            "value": "14"
+          },
+          {
+            "label": "UV index: now | today's max",
+            "value": "7"
+          },
+          {
+            "label": "Precipitation: chance | amount next hour",
+            "value": "8"
+          },
+          {
+            "label": "Timezone",
+            "value": "9"
+          },
+          {
+            "label": "Custom text",
+            "value": "11"
+          },
+          {
+            "label": "Pebble app complication 1",
+            "value": "16"
+          },
+          {
+            "label": "Pebble app complication 2",
+            "value": "17"
+          },
+          {
+            "label": "Pebble app complication 3",
+            "value": "18"
+          },
+          {
+            "label": "Pebble app complication 4",
+            "value": "19"
+          },
+          {
+            "label": "Pebble app complication 5",
+            "value": "20"
+          },
+          {
+            "label": "Plugin reading (choose below)",
+            "value": "21"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotItemC1",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Top: and then",
+        "description": "A third item on the same line",
+        "defaultValue": "0",
+        "options": [
+          {
+            "label": "Nothing more",
+            "value": "0"
+          },
+          {
+            "label": "Date",
+            "value": "12"
+          },
+          {
+            "label": "Time (digital)",
+            "value": "1"
+          },
+          {
+            "label": "Sunrise",
+            "value": "4"
+          },
+          {
+            "label": "Sunset",
+            "value": "5"
+          },
+          {
+            "label": "Next sunrise or sunset",
+            "value": "6"
+          },
+          {
+            "label": "Steps today",
+            "value": "2"
+          },
+          {
+            "label": "Watch Battery",
+            "value": "3"
+          },
+          {
+            "label": "Phone battery",
+            "value": "15"
+          },
+          {
+            "label": "Current weather (icon & temperature)",
+            "value": "13"
+          },
+          {
+            "label": "Forecast high | low",
+            "value": "14"
+          },
+          {
+            "label": "UV index: now | today's max",
+            "value": "7"
+          },
+          {
+            "label": "Precipitation: chance | amount next hour",
+            "value": "8"
+          },
+          {
+            "label": "Timezone",
+            "value": "9"
+          },
+          {
+            "label": "Custom text",
+            "value": "11"
+          },
+          {
+            "label": "Pebble app complication 1",
+            "value": "16"
+          },
+          {
+            "label": "Pebble app complication 2",
+            "value": "17"
+          },
+          {
+            "label": "Pebble app complication 3",
+            "value": "18"
+          },
+          {
+            "label": "Pebble app complication 4",
+            "value": "19"
+          },
+          {
+            "label": "Pebble app complication 5",
+            "value": "20"
+          },
+          {
+            "label": "Plugin reading (choose below)",
+            "value": "21"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotSep1",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Top: separator",
+        "description": "Shown between the items on this line",
+        "defaultValue": "|",
+        "options": [
+          {
+            "label": "|",
+            "value": "|"
+          },
+          {
+            "label": "/",
+            "value": "/"
+          },
+          {
+            "label": ",",
+            "value": ","
+          },
+          {
+            "label": ";",
+            "value": ";"
+          },
+          {
+            "label": ":",
+            "value": ":"
+          },
+          {
+            "label": ".",
+            "value": "."
+          },
+          {
+            "label": "a space",
+            "value": "space"
+          }
         ]
       },
       {
@@ -321,6 +563,22 @@ module.exports = [
         "attributes": { "maxlength": 3 }
       },
       {
+        "type": "input",
+        "messageKey": "SlotPlugin1",
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "label": "Top plugin reading",
+        "description": "From the plugins installed in the Pebble app",
+        "defaultValue": ""
+      },
+      {
+        "type": "input",
+        "messageKey": "SlotPluginIndex1",
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "label": "Top plugin reading: which one",
+        "description": "This reading has several entries: the first in the list (e.g. your next event), or a particular one",
+        "defaultValue": "1"
+      },
+      {
         "type": "select",
         "messageKey": "TopSlot2",
         "capabilities": ["HEALTH"],
@@ -339,8 +597,202 @@ module.exports = [
           { "label": "Pebble app complication 2", "value": "17" },
           { "label": "Pebble app complication 3", "value": "18" },
           { "label": "Pebble app complication 4", "value": "19" },
-          { "label": "Pebble app complication 5", "value": "20" }
+          { "label": "Pebble app complication 5", "value": "20" },
+          { "label": "Plugin reading (choose below)", "value": "21" }
         ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotItemB2",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Top, second row: then",
+        "description": "A second item on the same line",
+        "defaultValue": "0",
+        "options": [
+          {
+            "label": "Nothing more",
+            "value": "0"
+          },
+          {
+            "label": "Steps today",
+            "value": "2"
+          },
+          {
+            "label": "Watch Battery",
+            "value": "3"
+          },
+          {
+            "label": "Phone battery",
+            "value": "15"
+          },
+          {
+            "label": "Current weather (icon & temperature)",
+            "value": "13"
+          },
+          {
+            "label": "Forecast high | low",
+            "value": "14"
+          },
+          {
+            "label": "UV index: now | today's max",
+            "value": "7"
+          },
+          {
+            "label": "Pebble app complication 1",
+            "value": "16"
+          },
+          {
+            "label": "Pebble app complication 2",
+            "value": "17"
+          },
+          {
+            "label": "Pebble app complication 3",
+            "value": "18"
+          },
+          {
+            "label": "Pebble app complication 4",
+            "value": "19"
+          },
+          {
+            "label": "Pebble app complication 5",
+            "value": "20"
+          },
+          {
+            "label": "Plugin reading (choose below)",
+            "value": "21"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotItemC2",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Top, second row: and then",
+        "description": "A third item on the same line",
+        "defaultValue": "0",
+        "options": [
+          {
+            "label": "Nothing more",
+            "value": "0"
+          },
+          {
+            "label": "Steps today",
+            "value": "2"
+          },
+          {
+            "label": "Watch Battery",
+            "value": "3"
+          },
+          {
+            "label": "Phone battery",
+            "value": "15"
+          },
+          {
+            "label": "Current weather (icon & temperature)",
+            "value": "13"
+          },
+          {
+            "label": "Forecast high | low",
+            "value": "14"
+          },
+          {
+            "label": "UV index: now | today's max",
+            "value": "7"
+          },
+          {
+            "label": "Pebble app complication 1",
+            "value": "16"
+          },
+          {
+            "label": "Pebble app complication 2",
+            "value": "17"
+          },
+          {
+            "label": "Pebble app complication 3",
+            "value": "18"
+          },
+          {
+            "label": "Pebble app complication 4",
+            "value": "19"
+          },
+          {
+            "label": "Pebble app complication 5",
+            "value": "20"
+          },
+          {
+            "label": "Plugin reading (choose below)",
+            "value": "21"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotSep2",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Top, second row: separator",
+        "description": "Shown between the items on this line (long lines are cut off here)",
+        "defaultValue": "|",
+        "options": [
+          {
+            "label": "|",
+            "value": "|"
+          },
+          {
+            "label": "/",
+            "value": "/"
+          },
+          {
+            "label": ",",
+            "value": ","
+          },
+          {
+            "label": ";",
+            "value": ";"
+          },
+          {
+            "label": ":",
+            "value": ":"
+          },
+          {
+            "label": ".",
+            "value": "."
+          },
+          {
+            "label": "a space",
+            "value": "space"
+          }
+        ]
+      },
+      {
+        "type": "input",
+        "messageKey": "SlotPlugin2",
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "label": "Top, second row plugin reading",
+        "description": "From the plugins installed in the Pebble app",
+        "defaultValue": ""
+      },
+      {
+        "type": "input",
+        "messageKey": "SlotPluginIndex2",
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "label": "Top, second row plugin reading: which one",
+        "description": "This reading has several entries: the first in the list (e.g. your next event), or a particular one",
+        "defaultValue": "1"
       },
       {
         "capabilities": ["NOT_PLATFORM_APLITE"],
@@ -375,7 +827,249 @@ module.exports = [
           { "label": "Pebble app complication 2", "value": "17" },
           { "label": "Pebble app complication 3", "value": "18" },
           { "label": "Pebble app complication 4", "value": "19" },
-          { "label": "Pebble app complication 5", "value": "20" }
+          { "label": "Pebble app complication 5", "value": "20" },
+          { "label": "Plugin reading (choose below)", "value": "21" }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotItemB3",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Top row: then",
+        "description": "A second item on the same line",
+        "defaultValue": "0",
+        "options": [
+          {
+            "label": "Nothing more",
+            "value": "0"
+          },
+          {
+            "label": "Date",
+            "value": "12"
+          },
+          {
+            "label": "Time (digital)",
+            "value": "1"
+          },
+          {
+            "label": "Sunrise",
+            "value": "4"
+          },
+          {
+            "label": "Sunset",
+            "value": "5"
+          },
+          {
+            "label": "Next sunrise or sunset",
+            "value": "6"
+          },
+          {
+            "label": "Steps today",
+            "value": "2"
+          },
+          {
+            "label": "Watch Battery",
+            "value": "3"
+          },
+          {
+            "label": "Phone battery",
+            "value": "15"
+          },
+          {
+            "label": "Current weather (icon & temperature)",
+            "value": "13"
+          },
+          {
+            "label": "Forecast high | low",
+            "value": "14"
+          },
+          {
+            "label": "UV index: now | today's max",
+            "value": "7"
+          },
+          {
+            "label": "Precipitation: chance | amount next hour",
+            "value": "8"
+          },
+          {
+            "label": "Timezone",
+            "value": "9"
+          },
+          {
+            "label": "Custom text",
+            "value": "11"
+          },
+          {
+            "label": "Pebble app complication 1",
+            "value": "16"
+          },
+          {
+            "label": "Pebble app complication 2",
+            "value": "17"
+          },
+          {
+            "label": "Pebble app complication 3",
+            "value": "18"
+          },
+          {
+            "label": "Pebble app complication 4",
+            "value": "19"
+          },
+          {
+            "label": "Pebble app complication 5",
+            "value": "20"
+          },
+          {
+            "label": "Plugin reading (choose below)",
+            "value": "21"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotItemC3",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Top row: and then",
+        "description": "A third item on the same line",
+        "defaultValue": "0",
+        "options": [
+          {
+            "label": "Nothing more",
+            "value": "0"
+          },
+          {
+            "label": "Date",
+            "value": "12"
+          },
+          {
+            "label": "Time (digital)",
+            "value": "1"
+          },
+          {
+            "label": "Sunrise",
+            "value": "4"
+          },
+          {
+            "label": "Sunset",
+            "value": "5"
+          },
+          {
+            "label": "Next sunrise or sunset",
+            "value": "6"
+          },
+          {
+            "label": "Steps today",
+            "value": "2"
+          },
+          {
+            "label": "Watch Battery",
+            "value": "3"
+          },
+          {
+            "label": "Phone battery",
+            "value": "15"
+          },
+          {
+            "label": "Current weather (icon & temperature)",
+            "value": "13"
+          },
+          {
+            "label": "Forecast high | low",
+            "value": "14"
+          },
+          {
+            "label": "UV index: now | today's max",
+            "value": "7"
+          },
+          {
+            "label": "Precipitation: chance | amount next hour",
+            "value": "8"
+          },
+          {
+            "label": "Timezone",
+            "value": "9"
+          },
+          {
+            "label": "Custom text",
+            "value": "11"
+          },
+          {
+            "label": "Pebble app complication 1",
+            "value": "16"
+          },
+          {
+            "label": "Pebble app complication 2",
+            "value": "17"
+          },
+          {
+            "label": "Pebble app complication 3",
+            "value": "18"
+          },
+          {
+            "label": "Pebble app complication 4",
+            "value": "19"
+          },
+          {
+            "label": "Pebble app complication 5",
+            "value": "20"
+          },
+          {
+            "label": "Plugin reading (choose below)",
+            "value": "21"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotSep3",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Top row: separator",
+        "description": "Shown between the items on this line",
+        "defaultValue": "|",
+        "options": [
+          {
+            "label": "|",
+            "value": "|"
+          },
+          {
+            "label": "/",
+            "value": "/"
+          },
+          {
+            "label": ",",
+            "value": ","
+          },
+          {
+            "label": ";",
+            "value": ";"
+          },
+          {
+            "label": ":",
+            "value": ":"
+          },
+          {
+            "label": ".",
+            "value": "."
+          },
+          {
+            "label": "a space",
+            "value": "space"
+          }
         ]
       },
       {
@@ -428,6 +1122,22 @@ module.exports = [
         "attributes": { "maxlength": 3 }
       },
       {
+        "type": "input",
+        "messageKey": "SlotPlugin3",
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "label": "Top row plugin reading",
+        "description": "From the plugins installed in the Pebble app",
+        "defaultValue": ""
+      },
+      {
+        "type": "input",
+        "messageKey": "SlotPluginIndex3",
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "label": "Top row plugin reading: which one",
+        "description": "This reading has several entries: the first in the list (e.g. your next event), or a particular one",
+        "defaultValue": "1"
+      },
+      {
         "type": "select",
         "messageKey": "TextRow2",
         "capabilities": ["HEALTH"],
@@ -453,7 +1163,249 @@ module.exports = [
           { "label": "Pebble app complication 2", "value": "17" },
           { "label": "Pebble app complication 3", "value": "18" },
           { "label": "Pebble app complication 4", "value": "19" },
-          { "label": "Pebble app complication 5", "value": "20" }
+          { "label": "Pebble app complication 5", "value": "20" },
+          { "label": "Plugin reading (choose below)", "value": "21" }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotItemB4",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Bottom row: then",
+        "description": "A second item on the same line",
+        "defaultValue": "0",
+        "options": [
+          {
+            "label": "Nothing more",
+            "value": "0"
+          },
+          {
+            "label": "Date",
+            "value": "12"
+          },
+          {
+            "label": "Time (digital)",
+            "value": "1"
+          },
+          {
+            "label": "Sunrise",
+            "value": "4"
+          },
+          {
+            "label": "Sunset",
+            "value": "5"
+          },
+          {
+            "label": "Next sunrise or sunset",
+            "value": "6"
+          },
+          {
+            "label": "Steps today",
+            "value": "2"
+          },
+          {
+            "label": "Watch Battery",
+            "value": "3"
+          },
+          {
+            "label": "Phone battery",
+            "value": "15"
+          },
+          {
+            "label": "Current weather (icon & temperature)",
+            "value": "13"
+          },
+          {
+            "label": "Forecast high | low",
+            "value": "14"
+          },
+          {
+            "label": "UV index: now | today's max",
+            "value": "7"
+          },
+          {
+            "label": "Precipitation: chance | amount next hour",
+            "value": "8"
+          },
+          {
+            "label": "Timezone",
+            "value": "9"
+          },
+          {
+            "label": "Custom text",
+            "value": "11"
+          },
+          {
+            "label": "Pebble app complication 1",
+            "value": "16"
+          },
+          {
+            "label": "Pebble app complication 2",
+            "value": "17"
+          },
+          {
+            "label": "Pebble app complication 3",
+            "value": "18"
+          },
+          {
+            "label": "Pebble app complication 4",
+            "value": "19"
+          },
+          {
+            "label": "Pebble app complication 5",
+            "value": "20"
+          },
+          {
+            "label": "Plugin reading (choose below)",
+            "value": "21"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotItemC4",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Bottom row: and then",
+        "description": "A third item on the same line",
+        "defaultValue": "0",
+        "options": [
+          {
+            "label": "Nothing more",
+            "value": "0"
+          },
+          {
+            "label": "Date",
+            "value": "12"
+          },
+          {
+            "label": "Time (digital)",
+            "value": "1"
+          },
+          {
+            "label": "Sunrise",
+            "value": "4"
+          },
+          {
+            "label": "Sunset",
+            "value": "5"
+          },
+          {
+            "label": "Next sunrise or sunset",
+            "value": "6"
+          },
+          {
+            "label": "Steps today",
+            "value": "2"
+          },
+          {
+            "label": "Watch Battery",
+            "value": "3"
+          },
+          {
+            "label": "Phone battery",
+            "value": "15"
+          },
+          {
+            "label": "Current weather (icon & temperature)",
+            "value": "13"
+          },
+          {
+            "label": "Forecast high | low",
+            "value": "14"
+          },
+          {
+            "label": "UV index: now | today's max",
+            "value": "7"
+          },
+          {
+            "label": "Precipitation: chance | amount next hour",
+            "value": "8"
+          },
+          {
+            "label": "Timezone",
+            "value": "9"
+          },
+          {
+            "label": "Custom text",
+            "value": "11"
+          },
+          {
+            "label": "Pebble app complication 1",
+            "value": "16"
+          },
+          {
+            "label": "Pebble app complication 2",
+            "value": "17"
+          },
+          {
+            "label": "Pebble app complication 3",
+            "value": "18"
+          },
+          {
+            "label": "Pebble app complication 4",
+            "value": "19"
+          },
+          {
+            "label": "Pebble app complication 5",
+            "value": "20"
+          },
+          {
+            "label": "Plugin reading (choose below)",
+            "value": "21"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "SlotSep4",
+        "capabilities": [
+          "HEALTH",
+          "NOT_PLATFORM_BASALT",
+          "NOT_PLATFORM_CHALK",
+          "NOT_PLATFORM_DIORITE"
+        ],
+        "label": "Bottom row: separator",
+        "description": "Shown between the items on this line",
+        "defaultValue": "|",
+        "options": [
+          {
+            "label": "|",
+            "value": "|"
+          },
+          {
+            "label": "/",
+            "value": "/"
+          },
+          {
+            "label": ",",
+            "value": ","
+          },
+          {
+            "label": ";",
+            "value": ";"
+          },
+          {
+            "label": ":",
+            "value": ":"
+          },
+          {
+            "label": ".",
+            "value": "."
+          },
+          {
+            "label": "a space",
+            "value": "space"
+          }
         ]
       },
       {
@@ -504,6 +1456,22 @@ module.exports = [
         "description": "Up to 3 letters shown before the time, e.g. NYC (blank: time only)",
         "defaultValue": "",
         "attributes": { "maxlength": 3 }
+      },
+      {
+        "type": "input",
+        "messageKey": "SlotPlugin4",
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "label": "Bottom row plugin reading",
+        "description": "From the plugins installed in the Pebble app",
+        "defaultValue": ""
+      },
+      {
+        "type": "input",
+        "messageKey": "SlotPluginIndex4",
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "label": "Bottom row plugin reading: which one",
+        "description": "This reading has several entries: the first in the list (e.g. your next event), or a particular one",
+        "defaultValue": "1"
       },
       {
         "capabilities": ["NOT_PLATFORM_APLITE"],

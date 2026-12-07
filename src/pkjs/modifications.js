@@ -172,6 +172,7 @@ module.exports = function(minified) {
 
             if (idstate.get()) {
                 item.set(idstate.get());
+                formGuardAccept([picker.id, picker.state]);
             }
             if (!item.tzChangeWired) {
                 item.tzChangeWired = true;
@@ -683,11 +684,31 @@ module.exports = function(minified) {
     // The four complication slots, and each one's own settings. The text rows only show while the
     // sub-dial is off; the second top row has no time zone (too short).
     var SLOTS = [
-        { key: "TopSlot1", date: "TopDate1", text: "SlotText1", tz: "SlotTZ1", label: "SlotLabel1" },
-        { key: "TopSlot2", date: "TopDate2", text: "SlotText2" },
-        { key: "TextRow1", date: "TextRowDate1", text: "SlotText3", tz: "SlotTZ3", label: "SlotLabel3", row: true },
-        { key: "TextRow2", date: "TextRowDate2", text: "SlotText4", tz: "SlotTZ4", label: "SlotLabel4", row: true }
+        { key: "TopSlot1", date: "TopDate1", text: "SlotText1", tz: "SlotTZ1", label: "SlotLabel1", plugin: 1 },
+        { key: "TopSlot2", date: "TopDate2", text: "SlotText2", plugin: 2 },
+        { key: "TextRow1", date: "TextRowDate1", text: "SlotText3", tz: "SlotTZ3", label: "SlotLabel3", row: true, plugin: 3 },
+        { key: "TextRow2", date: "TextRowDate2", text: "SlotText4", tz: "SlotTZ4", label: "SlotLabel4", row: true, plugin: 4 }
     ];
+    // A slot can show up to three items on one line: its kind, then SlotItemBn and SlotItemCn
+    SLOTS.forEach(function(slot) {
+        slot.items = [slot.key, "SlotItemB" + slot.plugin, "SlotItemC" + slot.plugin];
+        slot.sep = "SlotSep" + slot.plugin;
+    });
+    // Basalt, chalk and diorite are short of memory: their complications are the built-in ones and
+    // the Pebble app's five only (no plugin reading picked here, one item to a slot: index.js, nomos.c)
+    var watchPlatform = (config.meta && config.meta.activeWatchInfo && config.meta.activeWatchInfo.platform) || "";
+    var slotPluginsOffered = ["basalt", "chalk", "diorite"].indexOf(watchPlatform) === -1;
+    // [kind, 2nd, 3rd] a slot shows ("0" for none; each only while the one before shows something)
+    var slotKinds = function(slot) {
+        var first = slotKind(slot);
+        if (!slotPluginsOffered) return [first === "21" ? "0" : first, "0", "0"];
+        var out = [first];
+        for (var k = 1; k < 3; k++) {
+            var item = out[k - 1] !== "0" ? config.getItemByMessageKey(slot.items[k]) : null;
+            out.push(item ? String(item.get() || "0") : "0");
+        }
+        return out;
+    };
     // What a slot shows ("0" for nothing, including a text row while the sub-dial is on)
     var slotKind = function(slot) {
         var subdial = config.getItemByMessageKey("SubDialChoice");
@@ -716,14 +737,26 @@ module.exports = function(minified) {
         setVisible(config.getItemByMessageKey("SweepRate"),
                    [1, 2, 6].indexOf(choice) !== -1 && !!(sweep && sweep.get()));
         // Each slot's own options, only while it shows that
-        var kinds = SLOTS.map(slotKind);
+        var slotItemKinds = SLOTS.map(slotKinds);
+        var kinds = [].concat.apply([], slotItemKinds);
         var anyShows = function(list) { return kinds.some(function(k) { return list.indexOf(k) !== -1; }); };
         SLOTS.forEach(function(slot, n) {
-            setVisible(config.getItemByMessageKey(slot.date), kinds[n] === "12");
-            setVisible(config.getItemByMessageKey(slot.text), kinds[n] === "11");
+            var mine = slotItemKinds[n];
+            var has = function(k) { return mine.indexOf(k) !== -1; };
+            // the 2nd item once the slot shows something, the 3rd once the 2nd does, the separator with two
+            setVisible(config.getItemByMessageKey(slot.items[1]), mine[0] !== "0");
+            setVisible(config.getItemByMessageKey(slot.items[2]), mine[1] !== "0");
+            setVisible(config.getItemByMessageKey(slot.sep), mine[1] !== "0");
+            setVisible(config.getItemByMessageKey(slot.date), has("12"));
+            setVisible(config.getItemByMessageKey(slot.text), has("11"));
+            // plugin readings: a picker for each item that's one ("which one" sits in the picker itself)
+            setVisible(config.getItemByMessageKey("SlotPlugin" + slot.plugin), has("21"));
+            setVisible(config.getItemByMessageKey("SlotPluginIndex" + slot.plugin), false);
+            var pluginInput = inputOf(config.getItemByMessageKey("SlotPlugin" + slot.plugin));
+            if (pluginInput && pluginInput.tangentPicker && pluginInput.tangentPicker.sync) pluginInput.tangentPicker.sync();
             if (slot.tz) {
-                setVisible(config.getItemByMessageKey(slot.tz), isTimezoneKind(kinds[n]));
-                setVisible(config.getItemByMessageKey(slot.label), isTimezoneKind(kinds[n]));
+                setVisible(config.getItemByMessageKey(slot.tz), mine.some(isTimezoneKind));
+                setVisible(config.getItemByMessageKey(slot.label), mine.some(isTimezoneKind));
             }
         });
         // AM/PM applies to every clock time: the time, sunrise/sunset and the timezones
@@ -744,7 +777,7 @@ module.exports = function(minified) {
     if (!subdial) return;
 
     var currentValue = parseInt(subdial.get(), 10);
-    var rowTimezone = SLOTS.some(function(slot) { return isTimezoneKind(slotKind(slot)); });
+    var rowTimezone = SLOTS.some(function(slot) { return slotKinds(slot).some(isTimezoneKind); });
     if (currentValue !== TZ_SUBDIAL_VALUE && !rowTimezone) return;
 
     if (timezonesJSON !== 0 && timezonesJSON !== null) return; // already have a good list
@@ -944,9 +977,9 @@ module.exports = function(minified) {
     //   chalk -> round, basalt -> default
     var PREVIEW_SCREENS = {
         aplite:  { w: 144, h: 168, round: false, bw: true,  geom: "bw",      aplite: true, weather: true },
-        basalt:  { w: 144, h: 168, round: false, bw: false, geom: "default", weather: true },
-        chalk:   { w: 180, h: 180, round: true,  bw: false, geom: "round", weather: true },
-        diorite: { w: 144, h: 168, round: false, bw: true,  geom: "bw", weather: true },
+        basalt:  { w: 144, h: 168, round: false, bw: false, geom: "default", weather: true, noSlotPlugins: true },
+        chalk:   { w: 180, h: 180, round: true,  bw: false, geom: "round", weather: true, noSlotPlugins: true },
+        diorite: { w: 144, h: 168, round: false, bw: true,  geom: "bw", weather: true, noSlotPlugins: true },
         emery:   { w: 200, h: 228, round: false, bw: false, geom: "emery",   weather: true },
         flint:   { w: 144, h: 168, round: false, bw: true,  geom: "bw", weather: true },
         gabbro:  { w: 260, h: 260, round: true,  bw: false, geom: "gabbro",  weather: true }
@@ -1340,6 +1373,11 @@ module.exports = function(minified) {
                 : [getIntVal("TopSlot1", 3), getIntVal("TopSlot2", 14), getIntVal("TextRow1", 0), getIntVal("TextRow2", 0)],
             slotDates: [getVal("TopDate1", "0"), getVal("TopDate2", "0"), getVal("TextRowDate1", "0"), getVal("TextRowDate2", "0")],
             slotTexts: [1, 2, 3, 4].map(function(i) { return String(getVal("SlotText" + i, "TANGENT") || ""); }),
+            // each slot's items on its line (its kind above, then up to two more), and their separator
+            slotItems: SLOTS.map(function(slot, n) {
+                return (screen.aplite || screen.noSlotPlugins) ? [] : slotKinds(slot).slice(1).map(function(k) { return parseInt(k, 10) || 0; });
+            }),
+            slotSeps: [1, 2, 3, 4].map(function(i) { return String(getVal("SlotSep" + i, "|") || "|"); }),
             slotLabels: [1, 2, 3, 4].map(function(i) { return String(getVal("SlotLabel" + i, "") || ""); }),
             showAMPM: getBoolVal("ShowAMPM", false),
             stepSeparator: getIntVal("StepSeparator", 0),
@@ -1986,6 +2024,7 @@ module.exports = function(minified) {
                 case 1: return [clock(10, 8), null];
                 case 3: return ["80", null];   // no "%", as the battery value always was
                 case 15: return ["64", "$"];   // the phone's battery, after a phone icon
+                case 21: return ["PLUGIN", null];   // a plugin reading: only the phone knows it
                 case 16: case 17: case 18: case 19: case 20:
                     return ["APP " + (kind - 15), null];   // a Pebble app complication: only the phone knows it
                 case 11: var ct = upper(m.slotTexts[slot], slot === 1 ? 5 : 11); return ct ? [ct, null] : null;
@@ -2080,6 +2119,69 @@ module.exports = function(minified) {
             }
             fctxText(row[0], x, y, em, colour, align, 'capmiddle', 0);
         };
+        // A slot's line (nomos.c's prv_draw_line): its items, each with its icon, joined by its
+        // separator, centred together on x; cut short from the end to fit maxW (0: no limit)
+        var drawLine = function(slot, x, y, em, colour, maxW) {
+            var kinds = [m.slots[slot]].concat(m.slotItems[slot] || []);
+            var segs = [];
+            kinds.forEach(function(k) { if (k) { var r = slotText(k, slot); if (r) segs.push(r); } });
+            if (!segs.length) return;
+            if (segs.length === 1) { drawSlot(segs[0], x, y, em, colour, maxW); return; }
+            var sep = m.slotSeps[slot];
+            var joiner = (sep === "|" || sep === "/") ? " " + sep + " " : (sep === "space" ? " " : sep + " ");
+            var gap = idiv(em, 6);
+            var big = g.weather_icon_size >= 20;
+            var iconOf = function(glyph) {
+                var isSun = glyph === "\uF051" || glyph === "\uF052", isPhone = glyph === "$";
+                return { px: (isSun || isPhone) ? (big ? 16 : 12) : g.weather_icon_size,
+                         family: isPhone ? PREVIEW_FONT_ICONS : PREVIEW_FONT_WEATHER,
+                         topPct: isPhone ? 54 : 69,
+                         ascent: isPhone ? PREVIEW_DRIPICONS_ASCENT : PREVIEW_WEATHER_ASCENT };
+            };
+            ctx.save();
+            var textW = function(t) { ctx.font = em + "px " + PREVIEW_TEXT_FAMILY; return Math.round(ctx.measureText(t).width); };
+            var joinW = textW(joiner);
+            segs = segs.map(function(r) {
+                var seg = { text: r[0], icon: r[1], iconW: 0 };
+                if (r[1]) {
+                    seg.info = iconOf(r[1]);
+                    ctx.font = seg.info.px + "px '" + seg.info.family + "', sans-serif";
+                    seg.iconW = Math.ceil(ctx.measureText(r[1]).width) + gap;
+                }
+                seg.w = textW(seg.text);
+                return seg;
+            });
+            var total = function() {
+                return segs.reduce(function(a, s) { return a + s.iconW + s.w; }, 0) + joinW * (segs.length - 1);
+            };
+            while (maxW > 0 && segs.length > 1 && total() > maxW) {
+                var last = segs[segs.length - 1];
+                var chars = Array.from(last.text);
+                chars.pop();
+                last.text = chars.join("");
+                if (!last.text) { segs.pop(); continue; }
+                last.w = textW(last.text);
+            }
+            if (segs.length === 1) { ctx.restore(); drawSlot([segs[0].text, segs[0].icon], x, y, em, colour, maxW); return; }
+            var left = x - idiv(total(), 2);
+            ctx.fillStyle = colour;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'alphabetic';
+            segs.forEach(function(seg, k) {
+                if (seg.icon) {
+                    ctx.font = seg.info.px + "px '" + seg.info.family + "', sans-serif";
+                    ctx.fillText(seg.icon, left, y - idiv(seg.info.px * seg.info.topPct, 100) + seg.info.ascent * seg.info.px);
+                    left += seg.iconW;
+                }
+                fctxText(seg.text, left, y, em, colour, 'left', 'capmiddle', 0);
+                left += seg.w;
+                if (k < segs.length - 1) {
+                    fctxText(joiner, left, y, em, colour, 'left', 'capmiddle', 0);
+                    left += joinW;
+                }
+            });
+            ctx.restore();
+        };
         // the capitals' middle below fctx's "top" anchor: 45% of the em (nomos.c's TOP_SLOT_CAP_MIDDLE_PCT)
         var capMiddleBelowTop = function(em) { return idiv(em * 45, 100); };
 
@@ -2094,7 +2196,7 @@ module.exports = function(minified) {
                     boxText(row[0], idiv(w, 2), g.seconds_circle_centre_y + (r ? 9 : -9) - 10, 16, c.bottom);
                     continue;
                 }
-                drawSlot(row, g.seconds_circle_centre_x, g.seconds_circle_centre_y + (r ? halfStep : -halfStep), rowEm, c.bottom);
+                drawLine(2 + r, g.seconds_circle_centre_x, g.seconds_circle_centre_y + (r ? halfStep : -halfStep), rowEm, c.bottom, w - 8);
             }
         }
 
@@ -2102,7 +2204,10 @@ module.exports = function(minified) {
         // always were; anything else is centred there at the battery value's size
         var topY1 = g.BatteryYOffset + g.yOffsetFctx + (m.enableBatteryLine ? g.battery_pos_z : g.battery_pos_y);
         var top1 = m.slots[0], top2 = m.slots[1];
-        if (top1 === 3) {
+        // (battery, current weather and the forecast are drawn in their old places only while alone)
+        var alone1 = !(m.slotItems[0] || [])[0], alone2 = !(m.slotItems[1] || [])[0];
+        var classic1 = alone1 && (top1 === 3 || top1 === 13), classic2 = alone2 && top2 === 14;
+        if (top1 === 3 && classic1) {
             if (m.aplite) {
                 boxText(String(batteryLevel), idiv(w, 2), g.BatteryYOffset + (m.enableBatteryLine ? 0 : 4), 16, c.info);
             } else {
@@ -2124,17 +2229,17 @@ module.exports = function(minified) {
         var RAIN_AMOUNT_GLYPHS = ["\uF0F6", "\uF0F7", "\uF0F8", "\uF0F9", "\uF0FA", "\uF0FB",
                                    "\uF0FC", "\uF0FD", "\uF0FE", "\uF0FF", "\uF100"];
 
-        if (top1 !== 3 && top1 !== 13) {
+        if (!classic1) {
             var topRow1 = slotText(top1, 0);
             if (topRow1 && m.aplite) {
                 boxText(topRow1[0], idiv(w, 2), g.BatteryYOffset + (m.enableBatteryLine ? 0 : 4), 16, c.info);
-            } else if (topRow1) {
-                drawSlot(topRow1, cx, topY1 + capMiddleBelowTop(g.font_size_battery), g.font_size_battery, c.info);
+            } else if (!m.aplite) {
+                drawLine(0, cx, topY1 + capMiddleBelowTop(g.font_size_battery), g.font_size_battery, c.info, w - 8);
             }
         }
         // Top slot 2 (where the forecast was, between the alert icons): the forecast as it always
         // was; anything else centred there at the forecast's size
-        if (top2 !== 14) {
+        if (!classic2) {
             var topRow2 = slotText(top2, 1);
             if (topRow2 && m.aplite) {
                 ctx.save();
@@ -2142,9 +2247,9 @@ module.exports = function(minified) {
                 var cut2 = cutToWidth(topRow2[0], top2MaxWidth(), function(t) { return Math.round(ctx.measureText(t).width); });
                 ctx.restore();
                 boxText(cut2, cx + 1, g.BatteryYOffset + g.aplite_fore_dy, 16, c.info);
-            } else if (topRow2) {
+            } else if (!m.aplite) {
                 var foreEm = g.font_size_battery + 2;
-                drawSlot(topRow2, cx + 1, g.BatteryYOffset + g.yOffsetFctx + g.battery_pos_z + g.forecast_offset + capMiddleBelowTop(foreEm),
+                drawLine(1, cx + 1, g.BatteryYOffset + g.yOffsetFctx + g.battery_pos_z + g.forecast_offset + capMiddleBelowTop(foreEm),
                          foreEm, c.info, top2MaxWidth());
             }
         }
@@ -2161,7 +2266,7 @@ module.exports = function(minified) {
                 ctx.restore();
             };
 
-            if (top1 === 13) {
+            if (top1 === 13 && classic1) {
                 // Clear-sky glyph (weather icon 101), right-aligned in the icon rect
                 var iconRect = m.enableBatteryLine ? g.IconNowRect : g.IconNowRect2;
                 weatherIcon("\uF00D", g.weather_icon_size, iconRect, 'right');
@@ -2189,7 +2294,7 @@ module.exports = function(minified) {
                 }
             }
 
-            if (top2 === 14) {
+            if (top2 === 14 && classic2) {
                 var foreText = previewTemp(PREVIEW_WEATHER_C.high, m.fahrenheit) + " | " +
                                previewTemp(PREVIEW_WEATHER_C.low, m.fahrenheit) + "\u00B0";
                 if (m.aplite) {
@@ -2441,7 +2546,7 @@ module.exports = function(minified) {
         "PreviewPlatformOverride",
         "ForegroundShape", "Roman", "EnableDate", "DateFormat", "DateLanguage",
         "EnableBattery", "EnableBatteryLine", "ShowBTQTIcons", "showMajorTick", "showMinorTick",
-        "SubDialChoice", "StepTarget", "TextRow1", "TextRow2", "ShowAMPM", "LeadingZero12", "LeadingZero24", "StepSeparator", "TopSlot1", "TopSlot2", "TopDate1", "TopDate2", "SlotText1", "SlotText2", "SlotText3", "SlotText4", "SlotLabel1", "SlotLabel3", "SlotLabel4", "TextRowDate1", "TextRowDate2", "PrecipInches", "showremoteAMPM", "UseWeather", "WeatherUnit", "ShowCurrent", "ShowForecast", "ShowAlert", "HourTicksOnly",
+        "SubDialChoice", "StepTarget", "TextRow1", "TextRow2", "SlotPlugin1", "SlotPlugin2", "SlotPlugin3", "SlotPlugin4", "SlotSep1", "SlotSep2", "SlotSep3", "SlotSep4", "SlotItemB1", "SlotItemB2", "SlotItemB3", "SlotItemB4", "SlotItemC1", "SlotItemC2", "SlotItemC3", "SlotItemC4", "ShowAMPM", "LeadingZero12", "LeadingZero24", "StepSeparator", "TopSlot1", "TopSlot2", "TopDate1", "TopDate2", "SlotText1", "SlotText2", "SlotText3", "SlotText4", "SlotLabel1", "SlotLabel3", "SlotLabel4", "TextRowDate1", "TextRowDate2", "PrecipInches", "showremoteAMPM", "UseWeather", "WeatherUnit", "ShowCurrent", "ShowForecast", "ShowAlert", "HourTicksOnly",
         "MinuteHandThickness", "HourHandThickness", "MinuteCentreSize", "HourCentreSize",
         "InnerCentreSize", "BackSize", "BackLen",
         "ShadowOn", "BackgroundStyle", "ThemeSelect", "BackgroundColor1", "MinuteHandShadowColor", "MajorTickColor",
@@ -2566,8 +2671,239 @@ module.exports = function(minified) {
         loadPreviewFonts().then(drawPreview);
     };
 
+    // ---- Plugin reading pickers ----
+    // index.js lists the installed plugins' readings (config.meta.userData.pluginReadings: id
+    // "uuid|category|item|property", plugin, label, multiple), for the slots' pickers below.
+    var pluginReadingList = function() {
+        var data = config.meta && config.meta.userData;
+        return (data && data.pluginReadings) || [];
+    };
+    var pluginReadingById = function(id) {
+        var list = pluginReadingList();
+        for (var i = 0; i < list.length; i++) { if (list[i].id === id) return list[i]; }
+        return null;
+    };
+    // Each item of a slot's line that's a plugin reading has its own: SlotPluginN holds the
+    // readings' ids by item (1st^2nd^3rd, those for other kinds empty) and SlotPluginIndexN which
+    // entry of each ("1"-"5" or "id:..."), the same way (a slot's first item alone is stored as it
+    // always was). Both settings are hidden: a dropdown for each plugin item stands in for them.
+    var READING_JOIN = "^";
+    var splitReadings = function(value) { return String(value || "").split(READING_JOIN); };
+    var addOption = function(parent, value, text, disabled) {
+        var o = document.createElement('option');
+        o.value = value; o.textContent = text; o.disabled = !!disabled;
+        parent.appendChild(o);
+        return o;
+    };
+    var inputOf = function(item) { return item && item.$manipulatorTarget && item.$manipulatorTarget[0]; };
+    var styledSelect = function(like) {
+        var select = document.createElement('select');
+        var cs = window.getComputedStyle ? window.getComputedStyle(like) : null;
+        select.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:0.6rem;font-size:inherit;margin-top:0.4rem;' +
+            (cs ? 'color:' + cs.color + ';background:' + cs.backgroundColor + ';border:' + cs.border + ';border-radius:' + cs.borderRadius + ';' : '');
+        return select;
+    };
+    // The readings' dropdown, grouped by plugin, showing `current`
+    var fillReadingSelect = function(select, current) {
+        var data = (config.meta && config.meta.userData) || {};
+        var list = pluginReadingList();
+        if (!list.length) {
+            addOption(select, current, data.pluginError ? "Plugins need the Pebble app 2.0 or later" : "No plugin readings found", true);
+        } else {
+            addOption(select, "", "Choose a reading...");
+            var groups = {};
+            list.forEach(function(r) {
+                if (!groups[r.plugin]) {
+                    groups[r.plugin] = document.createElement('optgroup');
+                    groups[r.plugin].label = r.plugin;
+                    select.appendChild(groups[r.plugin]);
+                }
+                addOption(groups[r.plugin], r.id, r.plugin + ": " + r.label + (r.multiple ? " (several)" : ""));
+            });
+            if (current && !pluginReadingById(current)) {   // picked before, but not installed now
+                var parts = current.split("|");
+                addOption(select, current, "Not installed: " + (parts[3] || current));
+            }
+        }
+        select.value = current;
+    };
+    // "Which one" for a reading with several entries: the first few in the list (a calendar's next
+    // events), or a particular entry by name (index.js reads them as settings open:
+    // config.meta.userData.pluginEntries). Returns the value it shows.
+    var POSITION_NAMES = ["First in the list (e.g. your next event)", "Second in the list", "Third in the list",
+                          "Fourth in the list", "Fifth in the list"];
+    var fillWhichSelect = function(select, reading, current) {
+        var data = (config.meta && config.meta.userData) || {};
+        var entries = (reading && data.pluginEntries && data.pluginEntries[reading.source]) || null;
+        var positions = document.createElement('optgroup');
+        positions.label = "By position";
+        select.appendChild(positions);
+        POSITION_NAMES.forEach(function(text, i) { addOption(positions, String(i + 1), text); });
+        var named = document.createElement('optgroup');
+        named.label = "A particular one";
+        select.appendChild(named);
+        var found = current.indexOf("id:") !== 0;
+        if (entries && entries.length) {
+            entries.forEach(function(e) {
+                addOption(named, "id:" + e.id, e.name);
+                if ("id:" + e.id === current) found = true;
+            });
+        } else {
+            addOption(named, "", entries ? "(none at the moment)" : "Save, then reopen settings to choose", true);
+        }
+        if (!found) addOption(named, current, "Chosen before (not there now)");
+        select.value = current;
+        if (select.value !== current) select.value = "1";
+        return select.value;
+    };
+    var ITEM_NAMES = ["First item", "Second item", "Third item"];
+    var buildSlotPicker = function(n) {
+        var slot = SLOTS[n - 1];
+        var readingItem = config.getItemByMessageKey("SlotPlugin" + n);
+        var whichItem = config.getItemByMessageKey("SlotPluginIndex" + n);
+        var input = inputOf(readingItem), whichInput = inputOf(whichItem);
+        if (!input || !whichInput || input.tangentPicker) return;
+        input.style.display = 'none';
+        var box = document.createElement('div');
+        input.parentNode.appendChild(box);
+        var pad = function(list, fill) { list = list.slice(0, 3); while (list.length < 3) list.push(fill); return list; };
+        var joined = function(list, fill) {   // without empty ones at the end
+            list = list.slice();
+            while (list.length > 1 && (list[list.length - 1] === "" || list[list.length - 1] === fill)) list.pop();
+            return list.join(READING_JOIN);
+        };
+        var write = function(ids, whiches) {
+            input.value = joined(ids, "");
+            whichInput.value = joined(whiches, "1");
+            [input, whichInput].forEach(function(el) {
+                var ev = document.createEvent('HTMLEvents');
+                ev.initEvent('change', true, false);
+                el.dispatchEvent(ev);
+            });
+            render();
+        };
+        // (drawn from the settings each time, so it always shows what they hold)
+        var render = function() {
+            var ids = pad(splitReadings(input.value), "");
+            var whiches = pad(splitReadings(whichInput.value), "1");
+            var kinds = slotKinds(slot);
+            var positions = [0, 1, 2].filter(function(k) { return kinds[k] === "21"; });
+            while (box.firstChild) box.removeChild(box.firstChild);
+            positions.forEach(function(k, i) {
+                var row = document.createElement('div');
+                if (i > 0) row.style.cssText = 'margin-top:0.8rem;';
+                if (positions.length > 1 || k > 0) {
+                    var name = document.createElement('div');
+                    name.textContent = ITEM_NAMES[k];
+                    name.style.cssText = 'margin-top:0.4rem;font-size:0.9em;opacity:0.8;';
+                    row.appendChild(name);
+                }
+                var readingSelect = styledSelect(input);
+                fillReadingSelect(readingSelect, ids[k]);
+                readingSelect.addEventListener('change', function() {
+                    var nextIds = ids.slice(), nextWhiches = whiches.slice();
+                    nextIds[k] = readingSelect.value;
+                    nextWhiches[k] = "1";   // a new reading: start at its first entry
+                    write(nextIds, nextWhiches);
+                });
+                row.appendChild(readingSelect);
+                var reading = pluginReadingById(ids[k]);
+                if (reading && reading.multiple) {
+                    var whichSelect = styledSelect(input);
+                    whiches[k] = fillWhichSelect(whichSelect, reading, String(whiches[k] || "1"));
+                    whichSelect.addEventListener('change', function() {
+                        var nextWhiches = whiches.slice();
+                        nextWhiches[k] = whichSelect.value;
+                        write(ids, nextWhiches);
+                    });
+                    row.appendChild(whichSelect);
+                }
+                box.appendChild(row);
+            });
+        };
+        input.tangentPicker = { sync: render };
+        render();
+    };
+    var buildPluginPickers = function() {
+        [1, 2, 3, 4].forEach(buildSlotPicker);
+    };
+
+    // Some phone web views (the Pebble Android app's especially) "restore" a page's controls from an
+    // earlier visit when the settings page opens again, matching them up by position rather than by
+    // setting. That can leave sliders and menus showing stale or other settings' values, and Save
+    // would then send them to the watch. So every control is marked autocomplete="off" (which stops
+    // most web views restoring them), and until the user first touches, clicks, types or moves focus
+    // on the page, any setting whose value changes without this page's own code setting it is put back.
+    var formGuardAccept = function() {};   // see guardAgainstFormRestore
+    var readItem = function(item) { try { return item.get(); } catch (e) { return undefined; } };
+    var guardAgainstFormRestore = function() {
+        var controls = document.querySelectorAll('form, input, select, textarea');
+        for (var c = 0; c < controls.length; c++) controls[c].setAttribute('autocomplete', 'off');
+
+        var items = config.getAllItems().filter(function(item) {
+            return item.messageKey && typeof item.get === 'function' && typeof item.set === 'function';
+        });
+        var saved = {};
+        items.forEach(function(item) { saved[item.messageKey] = readItem(item); });
+        // This page's own changes made before the user starts (the timezone boxes filled in when the
+        // timezone list arrives) are meant, so they become the values to keep.
+        formGuardAccept = function(keys) {
+            keys.forEach(function(key) {
+                var item = config.getItemByMessageKey(key);
+                if (item && key in saved) saved[key] = readItem(item);
+            });
+        };
+
+        var active = true;
+        var putBack = function(when) {
+            if (!active) return;
+            items.forEach(function(item) {
+                var want = saved[item.messageKey], have = readItem(item);
+                if (String(have) !== String(want)) {
+                    console.log('Settings page: ' + item.messageKey + ' put back to ' + want +
+                                ' (it changed to ' + have + ' on its own, ' + when + ')');
+                    item.set(want);
+                }
+            });
+            // The plugin dropdowns stand in for hidden settings: make them show those settings again.
+            var inputs = document.querySelectorAll('input');
+            for (var i = 0; i < inputs.length; i++) {
+                var picker = inputs[i].tangentPicker;
+                if (picker && picker.sync) picker.sync();
+            }
+        };
+        var stop = function() {
+            if (!active) return;
+            active = false;
+            formGuardAccept = function() {};
+            ['touchstart', 'mousedown', 'keydown', 'focusin'].forEach(function(type) {
+                document.removeEventListener(type, stop, true);
+            });
+        };
+        ['touchstart', 'mousedown', 'keydown', 'focusin'].forEach(function(type) {
+            document.addEventListener(type, stop, true);
+        });
+        window.addEventListener('pageshow', function() { putBack('page shown'); });
+        window.addEventListener('load', function() { putBack('page loaded'); });
+        [100, 500, 1500, 3000].forEach(function(ms) {
+            setTimeout(function() { putBack('after ' + ms + 'ms'); }, ms);
+        });
+        setTimeout(stop, 3100);
+    };
+
     config.on(config.EVENTS.AFTER_BUILD, function () {
         built = true;
+        if (!slotPluginsOffered) {
+            SLOTS.forEach(function(slot) {
+                var select = inputOf(config.getItemByMessageKey(slot.key));
+                if (!select || !select.options) return;
+                for (var i = select.options.length - 1; i >= 0; i--) {
+                    if (select.options[i].value === "21") select.remove(i);
+                }
+                if (!select.value) select.value = "0";
+            });
+        }
+        try { buildPluginPickers(); } catch (e) { console.log('plugin pickers: ' + e); }
 
         initLocationSearch();
 
@@ -2614,11 +2950,13 @@ module.exports = function(minified) {
             smoothSweep.on('change', updateSubdialSectionVisibility);
         }
         SLOTS.forEach(function(slot) {
-            var row = config.getItemByMessageKey(slot.key);
-            if (row) {
-                row.on('change', updateSubdialSectionVisibility);
-                row.on('change', maybeAutoFetchTimezones);
-            }
+            slot.items.forEach(function(key) {   // the slot's kind and its 2nd and 3rd items
+                var row = config.getItemByMessageKey(key);
+                if (row) {
+                    row.on('change', updateSubdialSectionVisibility);
+                    row.on('change', maybeAutoFetchTimezones);
+                }
+            });
         });
         updateSubdialSectionVisibility();
         maybeAutoFetchTimezones();
@@ -2658,5 +2996,6 @@ module.exports = function(minified) {
         initPresetLoaders();
 
         initPreview();
+        guardAgainstFormRestore();
     });
 };

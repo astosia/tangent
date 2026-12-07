@@ -1,7 +1,7 @@
 {
   "name": "tangent",
   "author": "astosia",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "keywords": [
     "pebble",
     "watchface",
@@ -10,7 +10,9 @@
     "color",
     "colorful",
     "shadow",
-    "analog"
+    "analog",
+    "a87fb255-85cd-4d24-9e68-6f0902295a32test",
+    "9c40a779-9f1f-41d7-94f0-c237cffcad2dprod"
   ],
   "private": true,
   "dependencies": {
@@ -68,6 +70,21 @@
       {
         "name": "Timeline",
         "reason": "To add phone disconnection pins to your timeline, if you turn them on",
+        "required": false
+      },
+      {
+        "name": "Calendar",
+        "reason": "To show a calendar reading (e.g. your next event) in a complication, if you choose one",
+        "required": false
+      },
+      {
+        "name": "ReadMusic",
+        "reason": "To show what's playing in a complication, if you choose a music reading",
+        "required": false
+      },
+      {
+        "name": "ReadWatchSettings",
+        "reason": "To show a watch setting in a complication, if you choose one",
         "required": false
       }
     ],
@@ -226,7 +243,31 @@
       "AppText2",
       "AppText3",
       "AppText4",
-      "AppText5"
+      "AppText5",
+      "AppText6",
+      "AppText7",
+      "AppText8",
+      "AppText9",
+      "SlotPlugin1",
+      "SlotPlugin2",
+      "SlotPlugin3",
+      "SlotPlugin4",
+      "SlotPluginIndex1",
+      "SlotPluginIndex2",
+      "SlotPluginIndex3",
+      "SlotPluginIndex4",
+      "SlotSep1",
+      "SlotSep2",
+      "SlotSep3",
+      "SlotSep4",
+      "SlotItemB1",
+      "SlotItemB2",
+      "SlotItemB3",
+      "SlotItemB4",
+      "SlotItemC1",
+      "SlotItemC2",
+      "SlotItemC3",
+      "SlotItemC4"
     ],
     "resources": {
       "media": [

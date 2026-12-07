@@ -39,10 +39,20 @@
 #define HAS_COMPLICATIONS
 #define HAS_TIMELINE_PINS
 #endif
+// Basalt, chalk and diorite (short of memory) offer the built-in complications and the Pebble
+// app's five only: no plugin reading picked in Tangent's settings (TEXT_ROW_PLUGIN), one item to a slot.
+#if defined(HAS_COMPLICATIONS) && !defined(PBL_PLATFORM_BASALT) && !defined(PBL_PLATFORM_CHALK) && \
+    !defined(PBL_PLATFORM_DIORITE)
+#define HAS_SLOT_PLUGINS
+#define SLOT_EXTRA(slot, k) (settings.SlotItem[slot][k])
+#else
+#define SLOT_EXTRA(slot, k) TEXT_ROW_NONE
+#endif
 #ifdef HAS_COMPLICATIONS
-#define SHOW_TOP_BATTERY() (settings.TopSlot1 == TEXT_ROW_BATTERY)
-#define SHOW_TOP_WEATHER() (settings.TopSlot1 == TEXT_ROW_WEATHER)
-#define SHOW_TOP_FORECAST() (settings.TopSlot2 == TEXT_ROW_FORECAST)
+// (drawn in their original places only while alone in their slot)
+#define SHOW_TOP_BATTERY() (settings.TopSlot1 == TEXT_ROW_BATTERY && SLOT_EXTRA(0, 0) == 0)
+#define SHOW_TOP_WEATHER() (settings.TopSlot1 == TEXT_ROW_WEATHER && SLOT_EXTRA(0, 0) == 0)
+#define SHOW_TOP_FORECAST() (settings.TopSlot2 == TEXT_ROW_FORECAST && SLOT_EXTRA(1, 0) == 0)
 #else
 #define SHOW_TOP_BATTERY() (settings.EnableBattery && !(settings.UseWeather && settings.ShowCurrent))
 #define SHOW_TOP_WEATHER() (settings.ShowCurrent)
@@ -69,7 +79,8 @@
 #define TEXT_ROW_PHONE_BATTERY 15  // the phone's battery, from the Pebble app's phone plugin (index.js)
 #define TEXT_ROW_APP_FIRST 16   // 16-20: the 1st-5th reading on the Pebble app's Complications list,
 #define TEXT_ROW_APP_LAST 20    // whatever plugin gives it (index.js sends it as text)
-#define TEXT_ROW_LAST TEXT_ROW_APP_LAST
+#define TEXT_ROW_PLUGIN 21      // a plugin reading picked in Tangent's settings, per slot (index.js)
+#define TEXT_ROW_LAST TEXT_ROW_PLUGIN
 // The slots, as indexes into SlotData
 #define SLOT_TOP1 0
 #define SLOT_TOP2 1             // between the alert icons: short items only (custom text up to 5)
@@ -189,11 +200,34 @@ static GFont FontPhoneIcon;   // the phone battery complication's icon
 // sends it again whenever the watchface starts)
 static int8_t s_phone_battery = -1;
 
-// The Pebble app's complications (TEXT_ROW_APP_*), as text the phone last sent: kept, so they
-// still show after a restart while the phone is away (an estimate like Muninn's stays useful)
-#define APP_TEXT_KEY 154
-#define APP_TEXT_COUNT 5
-static char s_app_text[APP_TEXT_COUNT][16];
+// Plugin readings, as text the phone last sent: the Pebble app's complications (TEXT_ROW_APP_*,
+// 0-4) and each slot's own plugin reading (TEXT_ROW_PLUGIN, 5-8 for SLOT_TOP1-SLOT_ROW2). Kept, so
+// they still show after a restart while the phone is away (an estimate like Muninn's stays useful).
+// A time comes as "\x01" and its seconds since 1970, for the watch to show in its own clock style.
+// A slot can show up to three readings on one line, so its text has more room (and can hold
+// several times): "\x011733470200 | \x011733499900".
+#define APP_TEXT_KEY 154        // the Pebble app's complications
+#define APP_SLOT_TEXT_KEY 155   // the slots' own readings
+#define APP_TEXT_COUNT 9
+#define APP_TEXT_SLOT_FIRST 5
+#define APP_SLOT_TEXT_COUNT (APP_TEXT_COUNT - APP_TEXT_SLOT_FIRST)
+static char s_app_text[APP_TEXT_SLOT_FIRST][16];
+#ifdef HAS_SLOT_PLUGINS
+#define APP_TEXT_KEPT APP_TEXT_COUNT
+static char s_slot_app_text[APP_SLOT_TEXT_COUNT][40];
+#else
+#define APP_TEXT_KEPT APP_TEXT_SLOT_FIRST   // basalt/chalk/diorite: the Pebble app's five only
+#endif
+static char *prv_app_text_buffer(int i, size_t *size) {
+  #ifdef HAS_SLOT_PLUGINS
+  if (i >= APP_TEXT_SLOT_FIRST) {
+    *size = sizeof s_slot_app_text[0];
+    return s_slot_app_text[i - APP_TEXT_SLOT_FIRST];
+  }
+  #endif
+  *size = sizeof s_app_text[i];
+  return s_app_text[i];
+}
 #endif
 
 #ifdef HAS_WEATHER
@@ -752,6 +786,8 @@ static void prv_default_settings(void) {
   settings.TopSlot1 = TEXT_ROW_BATTERY;
   settings.TopSlot2 = TEXT_ROW_FORECAST;
   settings.TopDate1 = settings.TopDate2 = DATE_FMT_WEEKDAY_DAY;
+  memset(settings.SlotItem, 0, sizeof settings.SlotItem);
+  memset(settings.SlotSep, '|', sizeof settings.SlotSep);
   #ifdef HAS_COMPLICATIONS
   prv_default_slot_data();
   #endif
@@ -1376,13 +1412,42 @@ static void prv_load_settings(void) {
     settings.LeadingZero12 = false;
     settings.LeadingZero24 = true;
   }
+  if (bytes_read <= (int)offsetof(ClaySettings, SlotItem)) {
+    // saved before a slot could show several items
+    memset(settings.SlotItem, 0, sizeof settings.SlotItem);
+    memset(settings.SlotSep, '|', sizeof settings.SlotSep);
+  }
+  for (int i = 0; i < 4; i++) {
+    for (int k = 0; k < 2; k++) {
+      if (settings.SlotItem[i][k] > TEXT_ROW_LAST) { settings.SlotItem[i][k] = TEXT_ROW_NONE; }
+    }
+  }
   if (settings.TopSlot1 > TEXT_ROW_LAST) { settings.TopSlot1 = TEXT_ROW_BATTERY; }
   if (settings.TopSlot2 > TEXT_ROW_LAST) { settings.TopSlot2 = TEXT_ROW_FORECAST; }
   #ifdef HAS_COMPLICATIONS
-  if (persist_read_data(APP_TEXT_KEY, s_app_text, sizeof(s_app_text)) != (int)sizeof(s_app_text)) {
-    memset(s_app_text, 0, sizeof(s_app_text));
+  memset(s_app_text, 0, sizeof(s_app_text));
+  #ifdef HAS_SLOT_PLUGINS
+  memset(s_slot_app_text, 0, sizeof(s_slot_app_text));
+  #endif
+  if (persist_get_size(APP_TEXT_KEY) == APP_TEXT_COUNT * 16) {
+    // kept by an earlier version, all nine 16 characters each: carried over
+    char old[APP_TEXT_COUNT][16];
+    persist_read_data(APP_TEXT_KEY, old, sizeof old);
+    for (int i = 0; i < APP_TEXT_KEPT; i++) {
+      size_t size;
+      char *text = prv_app_text_buffer(i, &size);
+      memcpy(text, old[i], 16);
+    }
+  } else {
+    persist_read_data(APP_TEXT_KEY, s_app_text, sizeof(s_app_text));
+    #ifdef HAS_SLOT_PLUGINS
+    persist_read_data(APP_SLOT_TEXT_KEY, s_slot_app_text, sizeof(s_slot_app_text));
+    #endif
   }
-  for (int i = 0; i < APP_TEXT_COUNT; i++) { s_app_text[i][sizeof(s_app_text[i]) - 1] = 0; }
+  for (int i = 0; i < APP_TEXT_KEPT; i++) {
+    size_t size;
+    prv_app_text_buffer(i, &size)[size - 1] = 0;
+  }
   if (persist_read_data(SLOT_DATA_KEY, &s_slots, sizeof(s_slots)) != (int)sizeof(s_slots)) {
     prv_default_slot_data();
   }
@@ -1588,6 +1653,15 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   Tuple *showampm_t = dict_find(iter, MESSAGE_KEY_ShowAMPM);
   Tuple *stepsep_t = dict_find(iter, MESSAGE_KEY_StepSeparator);
   Tuple *topslot1_t = dict_find(iter, MESSAGE_KEY_TopSlot1);
+  #ifdef HAS_SLOT_PLUGINS
+  Tuple *slotitem_t[4][2] = {
+    { dict_find(iter, MESSAGE_KEY_SlotItemB1), dict_find(iter, MESSAGE_KEY_SlotItemC1) },
+    { dict_find(iter, MESSAGE_KEY_SlotItemB2), dict_find(iter, MESSAGE_KEY_SlotItemC2) },
+    { dict_find(iter, MESSAGE_KEY_SlotItemB3), dict_find(iter, MESSAGE_KEY_SlotItemC3) },
+    { dict_find(iter, MESSAGE_KEY_SlotItemB4), dict_find(iter, MESSAGE_KEY_SlotItemC4) } };
+  Tuple *slotsep_t[4] = { dict_find(iter, MESSAGE_KEY_SlotSep1), dict_find(iter, MESSAGE_KEY_SlotSep2),
+                          dict_find(iter, MESSAGE_KEY_SlotSep3), dict_find(iter, MESSAGE_KEY_SlotSep4) };
+  #endif
   Tuple *topslot2_t = dict_find(iter, MESSAGE_KEY_TopSlot2);
   Tuple *topdate1_t = dict_find(iter, MESSAGE_KEY_TopDate1);
   Tuple *topdate2_t = dict_find(iter, MESSAGE_KEY_TopDate2);
@@ -1630,17 +1704,23 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   {
     const uint32_t app_text_keys[APP_TEXT_COUNT] = { MESSAGE_KEY_AppText1, MESSAGE_KEY_AppText2,
                                                      MESSAGE_KEY_AppText3, MESSAGE_KEY_AppText4,
-                                                     MESSAGE_KEY_AppText5 };
+                                                     MESSAGE_KEY_AppText5, MESSAGE_KEY_AppText6,
+                                                     MESSAGE_KEY_AppText7, MESSAGE_KEY_AppText8,
+                                                     MESSAGE_KEY_AppText9 };
     bool app_text_changed = false;
-    for (int i = 0; i < APP_TEXT_COUNT; i++) {
+    for (int i = 0; i < APP_TEXT_KEPT; i++) {
       Tuple *t = dict_find(iter, app_text_keys[i]);
       if (t && t->type == TUPLE_CSTRING) {
-        snprintf(s_app_text[i], sizeof(s_app_text[i]), "%s", t->value->cstring);
+        size_t size;
+        snprintf(prv_app_text_buffer(i, &size), size, "%s", t->value->cstring);
         app_text_changed = true;
       }
     }
     if (app_text_changed) {
       persist_write_data(APP_TEXT_KEY, s_app_text, sizeof(s_app_text));
+      #ifdef HAS_SLOT_PLUGINS
+      persist_write_data(APP_SLOT_TEXT_KEY, s_slot_app_text, sizeof(s_slot_app_text));
+      #endif
       layer_mark_dirty(s_date_battery_logo_layer);
     }
   }
@@ -1799,6 +1879,21 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
     }
   }
   s_slots.Text[SLOT_TOP2][SLOT_TOP2_TEXT_MAX] = 0;
+  #ifdef HAS_SLOT_PLUGINS
+  for (int i = 0; i < 4; i++) {
+    for (int k = 0; k < 2; k++) {
+      if (slotitem_t[i][k]) {
+        int kind = prv_tuple_int(slotitem_t[i][k]);
+        settings.SlotItem[i][k] = (kind >= TEXT_ROW_NONE && kind <= TEXT_ROW_LAST) ? kind : TEXT_ROW_NONE;
+      }
+    }
+    if (slotsep_t[i] && slotsep_t[i]->type == TUPLE_CSTRING) {
+      const char *sep = slotsep_t[i]->value->cstring;
+      settings.SlotSep[i] = (strcmp(sep, "space") == 0 || !sep[0]) ? ' ' :
+                            strchr("|/,;:.", sep[0]) ? sep[0] : '|';
+    }
+  }
+  #endif
   if (topslot1_t) {
       int kind = prv_tuple_int(topslot1_t);
       settings.TopSlot1 = (kind >= TEXT_ROW_NONE && kind <= TEXT_ROW_LAST) ? kind : TEXT_ROW_NONE;
@@ -2277,14 +2372,29 @@ static bool prv_text_rows_on(void) {
 
 // Whether a top slot's item is drawn by the original code in its original place: the battery
 // value or current weather in the first slot, the forecast in the second
+// (only while it's alone in its slot)
 static bool prv_top_slot_is_classic(int top, uint8_t kind) {
+  if (SLOT_EXTRA(top, 0) != TEXT_ROW_NONE) { return false; }
   return top == 0 ? (kind == TEXT_ROW_BATTERY || kind == TEXT_ROW_WEATHER) : kind == TEXT_ROW_FORECAST;
+}
+
+// A slot's items, in order (up to three; TEXT_ROW_NONE where there are fewer)
+static void prv_slot_items(int slot, uint8_t items[3]) {
+  static const uint8_t *mains[4] = { &settings.TopSlot1, &settings.TopSlot2, &settings.TextRow1, &settings.TextRow2 };
+  items[0] = *mains[slot];
+  items[1] = items[0] ? SLOT_EXTRA(slot, 0) : TEXT_ROW_NONE;
+  items[2] = items[1] ? SLOT_EXTRA(slot, 1) : TEXT_ROW_NONE;
 }
 
 // Whether any complication slot shows `kind` (the text rows only while they're on)
 static bool __attribute__((unused)) prv_slot_shows(uint8_t kind) {
-  return settings.TopSlot1 == kind || settings.TopSlot2 == kind ||
-         (prv_text_rows_on() && (settings.TextRow1 == kind || settings.TextRow2 == kind));
+  for (int slot = 0; slot < 4; slot++) {
+    if (slot >= SLOT_ROW1 && !prv_text_rows_on()) { break; }
+    uint8_t items[3];
+    prv_slot_items(slot, items);
+    if (items[0] == kind || items[1] == kind || items[2] == kind) { return true; }
+  }
+  return false;
 }
 
 #endif
@@ -2433,6 +2543,46 @@ static size_t prv_copy_capitals(const char *src, char *out, size_t size) {
   return n;
 }
 
+// A plugin reading's text as shown: in capitals, with each time in it ("\x01" and its seconds since
+// 1970) in the watch's clock style, or as a date (e.g. "30 SEP") when more than a day away; "--"
+// until the phone sends one (or while there's nothing to show). A slot's line can hold several
+// readings, so several times: "07:30 | 16:25".
+// A slot's own plugin readings come together, one for each of its items ("\x1f" between them):
+// `piece` picks the item's.
+static void prv_app_text(int i, int piece, char *out, size_t size) {
+  size_t unused;
+  const char *text = prv_app_text_buffer(i, &unused);
+  for (; piece > 0 && *text; piece--) {
+    while (*text && *text != '\x1f') { text++; }
+    if (*text) { text++; }
+  }
+  size_t n = 0;
+  time_t now = time(NULL);
+  while (*text && *text != '\x1f' && n < size - 1) {
+    if (*text != '\x01') {
+      char c = *text++;
+      out[n++] = (c >= 'a' && c <= 'z') ? c - 32 : c;
+      continue;
+    }
+    text++;
+    time_t when = 0;
+    while (*text >= '0' && *text <= '9') { when = when * 10 + (*text++ - '0'); }
+    struct tm t = *localtime(&when);
+    if (when > now - SECONDS_PER_DAY && when < now + SECONDS_PER_DAY) {
+      prv_format_clock(t.tm_hour, t.tm_min, out + n, size - n);
+    } else {
+      char month[10];
+      fetchmonth(t.tm_mon, prv_date_language(), month);
+      snprintf(out + n, size - n, "%d %s", t.tm_mday, month);
+    }
+    n += strlen(out + n);
+  }   // (the watch's own time is a copy, g_local_time: localtime() here doesn't disturb it)
+  out[n] = 0;
+  if (n == 0) {
+    snprintf(out, size, "--");
+  }
+}
+
 // A text row's text (and icon, drawn before it, or NULL). False for an empty row.
 //  - Time: the watch's 12/24-hour setting; "10:08", or "10:08 PM" with ShowAMPM.
 //  - Steps: today's, with a thousands separator: "," for English, "." for the other languages
@@ -2444,7 +2594,7 @@ static size_t prv_copy_capitals(const char *src, char *out, size_t size) {
 //  - Timezones: "NYC 05:08".
 // Aplite offers time, battery, custom text and date only.
 // `slot` (SLOT_*) picks the custom text, time zone and date format.
-static bool prv_text_row_text(int slot, uint8_t row, char *out, size_t size, const char **icon) {
+static bool prv_text_row_text(int slot, int item, uint8_t row, char *out, size_t size, const char **icon) {
   static const uint8_t *date_fmts[SLOT_COUNT] = { &settings.TopDate1, &settings.TopDate2,
                                                   &settings.TextRowDate1, &settings.TextRowDate2 };
   *icon = NULL;
@@ -2463,11 +2613,15 @@ static bool prv_text_row_text(int slot, uint8_t row, char *out, size_t size, con
     case TEXT_ROW_APP_FIRST + 2:
     case TEXT_ROW_APP_FIRST + 3:
     case TEXT_ROW_APP_LAST:
-      // "--" until the phone sends one (or while that position of the list is empty)
-      if (prv_copy_capitals(s_app_text[row - TEXT_ROW_APP_FIRST], out, size) == 0) {
-        snprintf(out, size, "--");
-      }
+      prv_app_text(row - TEXT_ROW_APP_FIRST, 0, out, size);
       return true;
+    case TEXT_ROW_PLUGIN:
+      #ifdef HAS_SLOT_PLUGINS
+      prv_app_text(APP_TEXT_SLOT_FIRST + slot, item, out, size);
+      return true;
+      #else
+      return false;   // basalt/chalk/diorite: not offered
+      #endif
     case TEXT_ROW_DATE:
       prv_format_date(*date_fmts[slot], out, size);
       return true;
@@ -3204,7 +3358,7 @@ static void get_digit_string(int i, bool roman, char *out, size_t out_size) {
 // as on the other watches.
 // `max_w` (0 for none): the most the icon and text may take, the text cut short to fit
 static void prv_draw_slot_aplite(GContext *ctx, const char *full_text, const char *icon, GRect box, int max_w) {
-  char text[24];
+  char text[32];
   snprintf(text, sizeof text, "%s", full_text);
   int icon_px = 0, icon_top_pct = 0;
   GFont icon_font = icon ? prv_slot_icon_font(icon, &icon_px, &icon_top_pct) : NULL;
@@ -3257,9 +3411,9 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
     uint8_t rows[2] = { settings.TextRow1, settings.TextRow2 };
     graphics_context_set_text_color(ctx, settings.BWBottomColor);
     for (int i = 0; i < 2; i++) {
-      char text[24];
+      char text[32];
       const char *icon;
-      if (!prv_text_row_text(SLOT_ROW1 + i, rows[i], text, sizeof text, &icon)) {
+      if (!prv_text_row_text(SLOT_ROW1 + i, 0, rows[i], text, sizeof text, &icon)) {
         continue;
       }
       int mid = config.seconds_circle_centre_y + (i ? 9 : -9);
@@ -3273,12 +3427,12 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
     uint8_t kinds[2] = { settings.TopSlot1, settings.TopSlot2 };
     graphics_context_set_text_color(ctx, settings.BWBatteryWeatherColor);
     for (int i = 0; i < 2; i++) {
-      char text[24];
+      char text[32];
       const char *icon;
       // the battery value and current weather in the first slot, and the forecast in the second,
       // are drawn as they always were (battery layer / weather layer); anything else here
       if (prv_top_slot_is_classic(i, kinds[i]) ||
-          !prv_text_row_text(SLOT_TOP1 + i, kinds[i], text, sizeof text, &icon)) {
+          !prv_text_row_text(SLOT_TOP1 + i, 0, kinds[i], text, sizeof text, &icon)) {
         continue;
       }
       GRect box = i ? GRect(1, config.BatteryYOffset + 20, bounds.size.w, 20)
@@ -3415,7 +3569,7 @@ static void prv_fill_text(FContext *fctx, const char *text, GTextAlignment align
 static void prv_draw_slot(GContext *ctx, FContext *fctx, const char *full_text, const char *icon, int x, int y,
                           int em, GColor colour, int max_w) {
   GTextAlignment align = GTextAlignmentCenter;
-  char text[24];
+  char text[32];
   snprintf(text, sizeof text, "%s", full_text);
   fctx_set_fill_color(fctx, colour);
   fctx_set_text_em_height(fctx, FCTX_Font, em);
@@ -3443,6 +3597,96 @@ static void prv_draw_slot(GContext *ctx, FContext *fctx, const char *full_text, 
     align = GTextAlignmentLeft;
   }
   prv_fill_text(fctx, text, align, FTextAnchorCapMiddle, 0, FPointI(x, y));
+}
+
+// A slot's line: its items (up to three, see prv_slot_items), each with its icon if it has one,
+// joined by the slot's separator ("80 | 07:30", "80, 07:30", "80 07:30"), centred together on x
+// with the text's capitals middled on y. Cut short from the end to fit `max_w` (0 for none).
+static void prv_draw_line(GContext *ctx, FContext *fctx, int slot, int x, int y, int em, GColor colour, int max_w) {
+  #ifndef HAS_SLOT_PLUGINS
+  {   // basalt/chalk/diorite: one item to a slot
+    static const uint8_t *mains[4] = { &settings.TopSlot1, &settings.TopSlot2, &settings.TextRow1, &settings.TextRow2 };
+    char text[32];
+    const char *icon;
+    if (*mains[slot] && prv_text_row_text(slot, 0, *mains[slot], text, sizeof text, &icon)) {
+      prv_draw_slot(ctx, fctx, text, icon, x, y, em, colour, max_w);
+    }
+    return;
+  }
+  #else
+  uint8_t items[3];
+  prv_slot_items(slot, items);
+  char texts[3][32];
+  const char *icons[3];
+  int count = 0;
+  for (int k = 0; k < 3; k++) {
+    if (items[k] && prv_text_row_text(slot, k, items[k], texts[count], sizeof texts[count], &icons[count])) {
+      count++;
+    }
+  }
+  if (count == 0) { return; }
+  if (count == 1) {
+    prv_draw_slot(ctx, fctx, texts[0], icons[0], x, y, em, colour, max_w);
+    return;
+  }
+  char sep = settings.SlotSep[slot];
+  char joiner[4];
+  if (sep == '|' || sep == '/') { snprintf(joiner, sizeof joiner, " %c ", sep); }
+  else if (sep == ' ') { snprintf(joiner, sizeof joiner, " "); }
+  else { snprintf(joiner, sizeof joiner, "%c ", sep); }
+  fctx_set_fill_color(fctx, colour);
+  fctx_set_text_em_height(fctx, FCTX_Font, em);
+  int join_w = FIXED_TO_INT(fctx_string_width(fctx, joiner, FCTX_Font));
+  int gap = em / 6;
+  GFont icon_fonts[3];
+  int icon_w[3], icon_h[3], icon_px[3], icon_top_pct[3], text_w[3];
+  int total = join_w * (count - 1);
+  for (int k = 0; k < count; k++) {
+    icon_w[k] = icon_h[k] = 0;
+    if (icons[k]) {
+      icon_fonts[k] = prv_slot_icon_font(icons[k], &icon_px[k], &icon_top_pct[k]);
+      GSize size = graphics_text_layout_get_content_size(icons[k], icon_fonts[k], GRect(0, 0, 60, 40),
+                                                         GTextOverflowModeFill, GTextAlignmentLeft);
+      icon_w[k] = size.w + gap;
+      icon_h[k] = size.h;
+    }
+    text_w[k] = FIXED_TO_INT(fctx_string_width(fctx, texts[k], FCTX_Font));
+    total += icon_w[k] + text_w[k];
+  }
+  // too wide: cut the last item short, then drop it if nothing's left of it
+  while (max_w > 0 && total > max_w && count > 1) {
+    int k = count - 1;
+    total -= text_w[k];
+    prv_cut_last_char(texts[k]);
+    if (!texts[k][0]) {
+      total -= icon_w[k] + join_w;
+      count--;
+      continue;
+    }
+    text_w[k] = FIXED_TO_INT(fctx_string_width(fctx, texts[k], FCTX_Font));
+    total += text_w[k];
+  }
+  if (count == 1) {
+    prv_draw_slot(ctx, fctx, texts[0], icons[0], x, y, em, colour, max_w);
+    return;
+  }
+  int left = x - total / 2;
+  graphics_context_set_text_color(ctx, colour);
+  for (int k = 0; k < count; k++) {
+    if (icons[k]) {
+      graphics_draw_text(ctx, icons[k], icon_fonts[k],
+                         GRect(left, y - icon_px[k] * icon_top_pct[k] / 100, icon_w[k] + 2, icon_h[k] + 4),
+                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+      left += icon_w[k];
+    }
+    prv_fill_text(fctx, texts[k], GTextAlignmentLeft, FTextAnchorCapMiddle, 0, FPointI(left, y));
+    left += text_w[k];
+    if (k < count - 1) {
+      prv_fill_text(fctx, joiner, GTextAlignmentLeft, FTextAnchorCapMiddle, 0, FPointI(left, y));
+      left += join_w;
+    }
+  }
+  #endif
 }
 
 static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
@@ -3569,15 +3813,11 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
   if (prv_text_rows_on() && grect_equal(&full_bounds, &bounds)) {
     int row_em = config.font_size_date * TEXT_ROW_EM_PCT / 100;
     int half_step = row_em * TEXT_ROW_CAP_PCT / 100 * (100 + TEXT_ROW_GAP_PCT) / 200;
-    uint8_t rows[2] = { settings.TextRow1, settings.TextRow2 };
     GColor row_colour = PBL_IF_BW_ELSE(settings.BWBottomColor, settings.BottomColor);
     for (int i = 0; i < 2; i++) {
-      char text[24];
-      const char *icon;
-      if (prv_text_row_text(SLOT_ROW1 + i, rows[i], text, sizeof text, &icon)) {
-        prv_draw_slot(ctx, &fctx, text, icon, config.seconds_circle_centre_x,
-                      config.seconds_circle_centre_y + (i ? half_step : -half_step), row_em, row_colour, 0);
-      }
+      prv_draw_line(ctx, &fctx, SLOT_ROW1 + i, config.seconds_circle_centre_x,
+                    config.seconds_circle_centre_y + (i ? half_step : -half_step), row_em, row_colour,
+                    bounds.size.w - 8);
     }
   }
 
@@ -3588,19 +3828,16 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
     uint8_t kinds[2] = { settings.TopSlot1, settings.TopSlot2 };
     GColor top_colour = PBL_IF_BW_ELSE(settings.BWBatteryWeatherColor, settings.BatteryWeatherColor);
     for (int i = 0; i < 2; i++) {
-      char text[24];
-      const char *icon;
       // the battery value and current weather in the first slot, and the forecast in the second,
-      // are drawn as they always were (battery layer / weather layer); anything else here
-      if (prv_top_slot_is_classic(i, kinds[i]) ||
-          !prv_text_row_text(SLOT_TOP1 + i, kinds[i], text, sizeof text, &icon)) {
+      // are drawn as they always were (battery layer / weather layer) while alone; anything else here
+      if (prv_top_slot_is_classic(i, kinds[i])) {
         continue;
       }
       int em = i ? config.font_size_battery + 2 : config.font_size_battery;
       int top = i ? config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z + config.forecast_offset
                   : config.BatteryYOffset + config.yOffsetFctx + (settings.EnableBatteryLine ? config.battery_pos_z : config.battery_pos_y);
-      prv_draw_slot(ctx, &fctx, text, icon, bounds.size.w / 2 + i, top + em * TOP_SLOT_CAP_MIDDLE_PCT / 100, em, top_colour,
-                    i ? prv_top2_max_width(bounds) : 0);
+      prv_draw_line(ctx, &fctx, SLOT_TOP1 + i, bounds.size.w / 2 + i, top + em * TOP_SLOT_CAP_MIDDLE_PCT / 100, em, top_colour,
+                    i ? prv_top2_max_width(bounds) : bounds.size.w - 8);
     }
   }
 
@@ -4836,12 +5073,15 @@ static void prv_init(void) {
   const uint32_t inbox_size = 640;
   #elif defined(PBL_PLATFORM_BASALT) || defined(PBL_PLATFORM_CHALK)
   // The other colour watches get the colours too: the biggest message (all settings + weather,
-  // long custom texts and time zones in every slot) is ~1070 bytes.
-  // Memory is tight here: on chalk every KB counts towards fctx's ~26KB text buffer.
+  // long custom texts and time zones in every slot; no plugin readings or extra items here) is
+  // ~1100 bytes. Memory is tight here (fctx draws its text in bands when it's short of room).
   const uint32_t inbox_size = 1280;
-  #else
-  // diorite/flint: the biggest message (no colours) is ~820 bytes, so 1KB is enough.
+  #elif defined(PBL_PLATFORM_DIORITE)
+  // the biggest message (no colours, plugin readings or extra items) is ~900 bytes
   const uint32_t inbox_size = 1024;
+  #else
+  // flint: the biggest message (no colours) is ~990 bytes.
+  const uint32_t inbox_size = 1152;
   #endif
   // Outbox: big enough for a timeline-log event (3 x int32); the weather ping is smaller.
   app_message_open(inbox_size, dict_calc_buffer_size(3, sizeof(int32_t)));

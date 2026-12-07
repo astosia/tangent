@@ -17,6 +17,13 @@ Object.keys(messageKeys).forEach(function(name) {
 
 var Pebble_platform = (Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo().platform) || 'aplite';
 var isbw = (Pebble_platform === 'aplite' || Pebble_platform === 'diorite' || Pebble_platform === 'flint');
+// Basalt, chalk and diorite are short of memory: their complications are the built-in ones and the
+// Pebble app's five only (no plugin readings picked in Tangent, one item to a slot). Aplite has none.
+var slotPlugins = ['aplite', 'basalt', 'chalk', 'diorite'].indexOf(Pebble_platform) === -1;
+var SLOT_PLUGIN_KEYS = [
+    'SlotItemB1', 'SlotItemB2', 'SlotItemB3', 'SlotItemB4', 'SlotItemC1', 'SlotItemC2', 'SlotItemC3', 'SlotItemC4',
+    'SlotSep1', 'SlotSep2', 'SlotSep3', 'SlotSep4'
+];
 // Watches that show weather (HAS_WEATHER in nomos.c; the weather section of config.js): all of them.
 // Kept as a flag so a platform can easily be left out again.
 var hasWeather = true;
@@ -26,6 +33,8 @@ var hasWeather = true;
 var PHONE_ONLY_KEYS = [
     'APIKEY_User', 'WeatherProv', 'Lat', 'Long', 'LocationQuery', 'WeatherUnit',
     'TZ_ID', 'TZ_ID_STATE', 'SlotTZ1', 'SlotTZ3', 'SlotTZ4', 'SlotTZState1', 'SlotTZState3', 'SlotTZState4',
+    'SlotPlugin1', 'SlotPlugin2', 'SlotPlugin3', 'SlotPlugin4',
+    'SlotPluginIndex1', 'SlotPluginIndex2', 'SlotPluginIndex3', 'SlotPluginIndex4',
     'PreviewPlatformOverride', 'PicColorMemory', 'CustomColourMemory'
 ];
 
@@ -38,7 +47,9 @@ var APLITE_SKIP_KEYS = [
     // aplite keeps the original fixed top layout: no complication slots, text rows or timeline pins
     'TopSlot1', 'TopSlot2', 'TopDate1', 'TopDate2', 'TextRow1', 'TextRow2', 'TextRowDate1', 'TextRowDate2',
     'SlotText1', 'SlotText2', 'SlotText3', 'SlotText4', 'ShowAMPM', 'LeadingZero12', 'LeadingZero24',
-    'StepSeparator', 'StepTarget', 'BWBottomColor', 'TimelinePins'
+    'StepSeparator', 'StepTarget', 'BWBottomColor', 'TimelinePins',
+    'SlotItemB1', 'SlotItemB2', 'SlotItemB3', 'SlotItemB4', 'SlotItemC1', 'SlotItemC2', 'SlotItemC3', 'SlotItemC4',
+    'SlotSep1', 'SlotSep2', 'SlotSep3', 'SlotSep4'
 ];
 
 // Keys that only matter on colour watches. To minimise the number of keys sent to
@@ -61,11 +72,21 @@ var SLOT_KEYS = [
     { kind: 'TextRow2', text: 'SlotText4', label: 'SlotLabel4', offset: 'SlotOffset4', date: 'TextRowDate2' }
 ];
 var stripUnusedSlotKeys = function(msg) {
-    SLOT_KEYS.forEach(function(slot) {
-        var kind = String(msg[messageKeys[slot.kind]]);
-        if (kind !== '11' && slot.text) delete msg[messageKeys[slot.text]];
-        if (kind !== '12') delete msg[messageKeys[slot.date]];
-        if (slot.label && kind !== '9' && kind !== '10') {
+    SLOT_KEYS.forEach(function(slot, i) {
+        var n = i + 1;
+        // the slot's items: its kind, then a 2nd and 3rd (each only counts while the one before is set)
+        var kinds = [String(msg[messageKeys[slot.kind]])];
+        kinds.push(kinds[0] !== '0' && kinds[0] !== 'undefined' ? String(msg[messageKeys['SlotItemB' + n]]) : '0');
+        kinds.push(kinds[1] !== '0' && kinds[1] !== 'undefined' ? String(msg[messageKeys['SlotItemC' + n]]) : '0');
+        var has = function(k) { return kinds.indexOf(k) !== -1; };
+        if (kinds[0] === '0') delete msg[messageKeys['SlotItemB' + n]];
+        if (kinds[1] === '0') {
+            delete msg[messageKeys['SlotItemC' + n]];
+            delete msg[messageKeys['SlotSep' + n]];
+        }
+        if (!has('11') && slot.text) delete msg[messageKeys[slot.text]];
+        if (!has('12')) delete msg[messageKeys[slot.date]];
+        if (slot.label && !has('9') && !has('10')) {
             delete msg[messageKeys[slot.label]];
             delete msg[messageKeys[slot.offset]];
         }
@@ -220,8 +241,155 @@ Pebble.addEventListener('showConfiguration', function(e) {
         }
         localStorage.setItem('clay-settings', JSON.stringify(settings));
     }
-    Pebble.openURL(clay.generateUrl());
+    // The plugin readings a slot can show (modifications.js builds each slot's picker from these)
+    withPluginList(function(list) {
+        clay.meta = clay.meta || {};
+        if (!list || !list.ok) {
+            clay.meta.userData = list ? { pluginError: list.error } : {};
+            Pebble.openURL(clay.generateUrl());
+            return;
+        }
+        var readings = pluginReadings(list.plugins);
+        pluginEntryNames(readings, settings || {}, function(entries) {
+            clay.meta.userData = { pluginReadings: readings, pluginEntries: entries };
+            Pebble.openURL(clay.generateUrl());
+        });
+    });
 });
+
+// The entries of readings with several (stocks, places, events, settings...), by name, so a slot
+// can show a particular one: { "uuid|category|item": [{ id, name }] }. Read once as settings open
+// (at most 2 seconds), for each such source that needs no permission, and any already picked in a
+// slot (its permission is then granted or asked for anyway) - so opening settings never asks for
+// a permission the user isn't using.
+function pluginEntryNames(readings, settings, fn) {
+    var picked = [];
+    [1, 2, 3, 4].forEach(function(n) {
+        String(settings['SlotPlugin' + n] || '').split(READING_JOIN).forEach(function(id) {
+            if (id) picked.push(id.split('|').slice(0, 3).join('|'));
+        });
+    });
+    var sources = {};
+    readings.forEach(function(r) {
+        if (r.multiple && !sources[r.source] && (!r.permission || picked.indexOf(r.source) !== -1)) {
+            sources[r.source] = r.nameProp;
+        }
+    });
+    var keys = Object.keys(sources);
+    var entries = {};
+    var subs = [];
+    var done = false;
+    var finish = function() {
+        if (done) return;
+        done = true;
+        subs.forEach(function(sub) { try { sub.unsubscribe(); } catch (e) {} });
+        fn(entries);
+    };
+    if (!keys.length || typeof Pebble.subscribeToSource !== 'function') { finish(); return; }
+    var left = keys.length;
+    keys.forEach(function(key) {
+        var parts = key.split('|');
+        var prop = sources[key];
+        try {
+            subs.push(Pebble.subscribeToSource({
+                plugin: parts[0], category: parts[1], item: parts[2], properties: [prop],
+                onData: function(envelope) {
+                    if (entries[key]) return;
+                    entries[key] = ((envelope && envelope.instances) || []).slice(0, 30).map(function(instance, i) {
+                        var p = instance.properties && instance.properties[prop];
+                        var name = appReadingText(p);
+                        if (name.charAt(0) === '\u0001') name = '';   // a time: not much of a name
+                        return { id: String(instance.instanceId || ''), name: String(name || ('Entry ' + (i + 1))).slice(0, 40) };
+                    }).filter(function(e) { return e.id; });
+                    if (--left === 0) finish();
+                },
+                onError: function() { if (--left === 0) finish(); }
+            }));
+        } catch (err) {
+            if (--left === 0) finish();
+        }
+    });
+    setTimeout(finish, 2000);
+}
+
+// ---- The installed plugins' readings ----
+// Pebble.enumeratePlugins() lists every installed plugin with its sources: each item's properties
+// and the shapes their values come in. A complication can show any single value: short text, a
+// number, a time or yes/no (not series, icons, images or long text alone). Each reading is
+// "uuid|category|item|property", shown as "Plugin: Property" (with the item too where a plugin
+// has several).
+var PLUGIN_SHAPES = ['shortText', 'numericValue', 'timestamp', 'boolean'];
+
+function pluginWords(name) {
+    var words = String(name).replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function pluginReadings(plugins) {
+    var out = [];
+    (Array.isArray(plugins) ? plugins : []).forEach(function(pl) {
+        if (!pl || !pl.uuid) return;
+        var sources = (pl.sources || []).filter(function(src) { return src.category !== 'preferences'; });
+        var items = [];
+        sources.forEach(function(src) { (src.items || []).forEach(function(it) { if (items.indexOf(it) === -1) items.push(it); }); });
+        sources.forEach(function(src) {
+            var props = src.properties || {};
+            (src.items || []).forEach(function(item) {
+                Object.keys(props).forEach(function(prop) {
+                    var shapes = props[prop] || [];
+                    if (!shapes.some(function(sh) { return PLUGIN_SHAPES.indexOf(sh) !== -1; })) return;
+                    out.push({
+                        id: [pl.uuid, src.category, item, prop].join('|'),
+                        source: [pl.uuid, src.category, item].join('|'),
+                        plugin: pl.name || pl.uuid,
+                        label: (items.length > 1 ? pluginWords(item) + ': ' : '') + pluginWords(prop),
+                        multiple: !!src.supportsMultiple,
+                        // for naming its entries in settings: the source's own name for each, if it has one
+                        nameProp: ['name', 'ticker', 'title'].filter(function(k) { return props[k]; })[0] || prop,
+                        // needs a permission Tangent doesn't already use (it has Location, for the weather)
+                        permission: (src.callerPermissions || []).some(function(cp) { return cp && cp.name !== 'Location'; })
+                    });
+                });
+            });
+        });
+    });
+    return out;
+}
+
+// Calls fn with { ok, plugins } (or { ok: false, error }), or null on aplite (no complications);
+// waits at most 3s for an answer.
+function withPluginList(fn) {
+    if (!slotPlugins) { fn(null); return; }   // no plugin readings to pick here
+    var done = false;
+    var finish = function(result) {
+        if (done) return;
+        done = true;
+        fn(result);
+    };
+    if (typeof Pebble.enumeratePlugins !== 'function') {
+        finish({ ok: false, error: 'Pebble.enumeratePlugins is not available in this Pebble app' });
+        return;
+    }
+    try {
+        var raw = Pebble.enumeratePlugins(function(cbResult) {   // in case it takes a callback
+            finish({ ok: true, plugins: cbResult });
+        });
+        if (raw && typeof raw.then === 'function') {
+            raw.then(function(list) {
+                finish({ ok: true, plugins: list });
+            }, function(err) {
+                finish({ ok: false, error: 'promise rejected: ' + (err && (err.message || err.code) || String(err)) });
+            });
+            setTimeout(function() { finish({ ok: false, error: 'no answer within 3 seconds' }); }, 3000);
+        } else if (raw !== undefined) {
+            finish({ ok: true, plugins: raw });
+        } else {
+            setTimeout(function() { finish({ ok: false, error: 'returned nothing, and no callback within 3 seconds' }); }, 3000);
+        }
+    } catch (err) {
+        finish({ ok: false, error: 'threw: ' + (err && err.message || String(err)) });
+    }
+}
 
 var sendAppMessage = function(msg) {
     if (msg === null) {
@@ -385,6 +553,13 @@ Pebble.addEventListener('webviewclosed', function(e) {
         if (Pebble_platform === 'aplite') {
             stripKeys(finalSettings, APLITE_SKIP_KEYS);
         }
+        if (!slotPlugins) {
+            stripKeys(finalSettings, SLOT_PLUGIN_KEYS);
+            // (a plugin reading isn't offered here: never send one)
+            ['TopSlot1', 'TopSlot2', 'TextRow1', 'TextRow2'].forEach(function(key) {
+                if (String(finalSettings[messageKeys[key]]) === PLUGIN_READING_KIND) finalSettings[messageKeys[key]] = '0';
+            });
+        }
         stripUnusedSlotKeys(finalSettings);
         sendAppMessage(finalSettings);
         updatePhoneBattery(settingsForThisWatch());
@@ -402,9 +577,7 @@ var phoneBatterySent = null;
 
 function phoneBatteryWanted(settings) {
     if (!settings) return false;
-    var rowsOn = String(settings.SubDialChoice) === '0';
-    return [settings.TopSlot1, settings.TopSlot2].some(function(k) { return String(k) === PHONE_BATTERY_KIND; }) ||
-           (rowsOn && [settings.TextRow1, settings.TextRow2].some(function(k) { return String(k) === PHONE_BATTERY_KIND; }));
+    return slotKinds(settings).some(function(items) { return items.indexOf(PHONE_BATTERY_KIND) !== -1; });
 }
 
 // Sends the level (0-100, or -1 for unknown) if it changed; retries a couple of times if the
@@ -465,34 +638,87 @@ function updatePhoneBattery(settings) {
     }
 }
 
-// ---- The Pebble app's complications (complication kinds 16-20) ----
-// The readings the user lists on the Pebble app's Plugins > Complications tab
-// (preferences/complications), shown by position: kind 16 is the first, 20 the fifth. Whatever
-// plugin answers (e.g. Muninn's battery estimate), its value goes to the watch as short text in
-// AppText1-5, only while a complication shows it and only when it changes.
+// ---- Plugin readings on the watch (complication kinds 16-21) ----
+// Kinds 16-20: the 1st-5th reading the user lists on the Pebble app's Plugins > Complications tab
+// (preferences/complications), whatever plugin answers it. Kind 21: a reading picked in Tangent's
+// own settings for that slot (SlotPlugin1-4, "uuid|category|item|property", and SlotPluginIndex1-4,
+// which entry for readings with several). A slot can have up to three readings, shown on one line
+// with its separator between them (SlotSep1-4): their ids and entries are joined by "^".
+// Each value goes to the watch as short text, only while a complication shows it and only when it
+// changes: AppText1-5 for the Pebble app's list, AppText6-9 for slots 1-4. A time goes as "\x01"
+// and its seconds since 1970, for the watch to show in its own clock style.
 var APP_COMPLICATION_FIRST = 16;
 var APP_COMPLICATION_COUNT = 5;
-var APP_TEXT_MAX = 15;
+var PLUGIN_READING_KIND = '21';
+var APP_TEXT_MAX = 15;        // the Pebble app's list (AppText1-5)
+var SLOT_TEXT_MAX = 39;       // a slot's own readings (AppText6-9), up to three
+var READING_JOIN = '^';
+var PIECE_JOIN = '\u001f';    // between a slot's readings, one for each of its items
+var SLOT_KIND_KEYS = ['TopSlot1', 'TopSlot2', 'TextRow1', 'TextRow2'];
 var appPreferredSubscription = null;
-var appPreferred = null;          // the user's list, once it's arrived
+var appPreferred = null;          // the user's Pebble app list, once it's arrived
 var appReadingSubscriptions = [];
-var appWanted = [];               // which positions (0-4) a complication shows
+var appWanted = [];               // which positions (0-4) of that list a complication shows
+var appSlotReadings = [];         // the slots' own readings: { n (5-8), readings: [{ plugin, category, item, property, index, instanceId }], sep }
 var appTextSent = {};
+var appSlotGeneration = 0;     // the slot subscriptions' current round (older ones' late answers are dropped)
+
+// What each slot shows: [kind, 2nd, 3rd] ("0" for none; each only while the one before is set;
+// the text rows only while the sub-dial is off)
+function slotKinds(settings) {
+    var rowsOn = String(settings.SubDialChoice) === '0';
+    return SLOT_KIND_KEYS.map(function(key, i) {
+        var items = [(i >= 2 && !rowsOn) ? '0' : String(settings[key] === undefined ? '0' : settings[key])];
+        if (!slotPlugins) {   // basalt/chalk: one item, and no plugin reading
+            if (items[0] === PLUGIN_READING_KIND) items[0] = '0';   // (basalt/chalk/diorite)
+            return [items[0], '0', '0'];
+        }
+        ['SlotItemB', 'SlotItemC'].forEach(function(prefix, k) {
+            var v = settings[prefix + (i + 1)];
+            items.push(items[k] !== '0' && v !== undefined ? String(v) : '0');
+        });
+        return items;
+    });
+}
 
 function appComplicationsWanted(settings) {
     var wanted = [];
     if (!settings) return wanted;
-    var kinds = [settings.TopSlot1, settings.TopSlot2];
-    if (String(settings.SubDialChoice) === '0') kinds.push(settings.TextRow1, settings.TextRow2);
-    kinds.forEach(function(k) {
-        var n = parseInt(k, 10) - APP_COMPLICATION_FIRST;
-        if (n >= 0 && n < APP_COMPLICATION_COUNT && wanted.indexOf(n) === -1) wanted.push(n);
+    slotKinds(settings).forEach(function(items) {
+        items.forEach(function(k) {
+            var n = parseInt(k, 10) - APP_COMPLICATION_FIRST;
+            if (n >= 0 && n < APP_COMPLICATION_COUNT && wanted.indexOf(n) === -1) wanted.push(n);
+        });
     });
     return wanted;
 }
 
+function slotPluginReadings(settings) {
+    var out = [];
+    if (!settings) return out;
+    slotKinds(settings).forEach(function(items, i) {
+        if (items.indexOf(PLUGIN_READING_KIND) === -1) return;
+        // the readings by item (1st^2nd^3rd), and which entry of each
+        var ids = String(settings['SlotPlugin' + (i + 1)] || '').split(READING_JOIN);
+        var whiches = String(settings['SlotPluginIndex' + (i + 1)] || '1').split(READING_JOIN);
+        var readings = items.map(function(kind, k) {
+            if (kind !== PLUGIN_READING_KIND) return null;   // another kind: the watch has it
+            var parts = String(ids[k] || '').split('|');
+            if (parts.length !== 4) return {};   // none picked there: "--"
+            // which entry, for a reading with several: a position ("1"-"5") or a particular one ("id:...")
+            var which = String(whiches[k] || '1');
+            var instanceId = which.indexOf('id:') === 0 ? which.slice(3) : null;
+            var index = instanceId ? 0 : (parseInt(which, 10) || 1) - 1;
+            return { plugin: parts[0], category: parts[1], item: parts[2], property: parts[3], index: index, instanceId: instanceId };
+        });
+        while (readings.length && readings[readings.length - 1] === null) readings.pop();
+        out.push({ n: 5 + i, readings: readings });
+    });
+    return out;
+}
+
 function sendAppText(n, text, retries) {
-    text = String(text || '').slice(0, APP_TEXT_MAX);
+    text = String(text || '').slice(0, n >= APP_COMPLICATION_COUNT ? SLOT_TEXT_MAX : APP_TEXT_MAX);
     if (appTextSent[n] === text && retries === undefined) return;
     appTextSent[n] = text;
     var msg = {};
@@ -509,7 +735,8 @@ function shortTextOf(payloads) {
     return payloads && payloads.shortText ? payloads.shortText.text : '';
 }
 
-// One reading as short text: its own short text, else its number (and unit), time or yes/no
+// One reading as text for the watch: its own short text; else its number (a space before a unit
+// that's a word: "2 DAYS", "4.6%"); a time ("\x01" and seconds since 1970); ON/OFF; or long text
 function appReadingText(payloads) {
     if (!payloads) return '';
     if (payloads.shortText && payloads.shortText.text) return payloads.shortText.text;
@@ -518,93 +745,145 @@ function appReadingText(payloads) {
         var v = number.value;
         var shown = Math.abs(v) < 100 && Math.round(v) !== v ? (Math.round(v * 10) / 10) : Math.round(v);
         var unit = number.unit && number.unit !== 'ms' ? String(number.unit).trim() : '';
-        // a space before a unit that's a word ("2 DAYS", "5 KM"); symbols stay joined ("4.6%", "21°")
         return shown + (/^[A-Za-z]/.test(unit) ? ' ' : '') + unit;
     }
     if (payloads.timestamp && typeof payloads.timestamp.value === 'number') {
-        var when = new Date(payloads.timestamp.value * 1000);
-        var pad = function(x) { return (x < 10 ? '0' : '') + x; };
-        return pad(when.getHours()) + ':' + pad(when.getMinutes());
+        var t = payloads.timestamp.value;
+        if (t > 100000000000) t = t / 1000;   // milliseconds
+        return '\u0001' + Math.round(t);
     }
-    if (payloads.boolean) return payloads.boolean.value ? 'YES' : 'NO';
+    if (payloads.boolean) return payloads.boolean.value ? 'ON' : 'OFF';
     if (payloads.longText && payloads.longText.text) return payloads.longText.text;
     return '';
+}
+
+// A slot's readings for the watch, one for each of its items up to its last plugin reading ("\x1f"
+// between them; the watch puts in its own separator and its own items): "\x011733470200\x1f\x1f2 DAYS".
+// A time stays as "\x01" and its seconds (11 characters); the texts share what room is left of
+// the watch's 39 characters.
+function joinReadings(texts) {
+    if (texts.length === 1) return texts[0];
+    var isTime = function(t) { return t.charAt(0) === '\u0001'; };
+    var fixed = texts.length - 1;
+    var words = 0;
+    texts.forEach(function(t) { if (isTime(t)) fixed += t.length; else if (t) words++; });
+    var room = words ? Math.max(2, Math.floor((SLOT_TEXT_MAX - fixed) / words)) : 0;
+    return texts.map(function(t) { return isTime(t) ? t : t.slice(0, room); }).join(PIECE_JOIN);
+}
+
+function subscribeReading(n, reading, onText) {
+    onText = onText || function(text) { sendAppText(n, text); };
+    if (!reading || !reading.category || !reading.item || !reading.property) {
+        onText('');   // nothing there: the watch shows "--"
+        return;
+    }
+    var request = {
+        category: reading.category,
+        item: reading.item,
+        properties: [reading.property],
+        onData: function(envelope) {
+            var list = (envelope && envelope.instances) || [];
+            var instance = list[reading.index || 0];
+            if (reading.instanceId) {   // a particular entry: "--" while it isn't there
+                instance = list.filter(function(x) { return String(x.instanceId) === reading.instanceId; })[0];
+            }
+            var payloads = instance && instance.properties && instance.properties[reading.property];
+            onText(appReadingText(payloads));
+        },
+        onError: function(err) {
+            var code = err && err.code;
+            console.log('plugin reading ' + (n + 1) + ': ' + code);
+            if (code === 'PERMISSION_DENIED' || code === 'PLUGIN_UNAVAILABLE' || code === 'INVALID_REQUEST') {
+                onText('');
+            }
+        }
+    };
+    if (reading.plugin) request.plugin = reading.plugin;   // a reading picked in Tangent: that plugin
+    try {
+        appReadingSubscriptions.push(Pebble.subscribeToSource(request));
+    } catch (err) {
+        console.error('plugin reading ' + (n + 1) + ' subscription failed', err);
+    }
 }
 
 function subscribeAppReadings() {
     appReadingSubscriptions.forEach(function(sub) { try { sub.unsubscribe(); } catch (e) {} });
     appReadingSubscriptions = [];
-    if (!appPreferred) return;
-    appWanted.forEach(function(n) {
-        var reading = appPreferred[n];
-        if (!reading || !reading.category || !reading.item || !reading.property) {
-            sendAppText(n, '');   // nothing in that position of the list: the watch shows "--"
-            return;
-        }
-        try {
-            appReadingSubscriptions.push(Pebble.subscribeToSource({
-                category: reading.category,
-                item: reading.item,
-                properties: [reading.property],
-                onData: function(envelope) {
-                    var list = (envelope && envelope.instances) || [];
-                    var instance = list[reading.index] || list[0];
-                    var payloads = instance && instance.properties && instance.properties[reading.property];
-                    sendAppText(n, appReadingText(payloads));
-                },
-                onError: function(err) {
-                    var code = err && err.code;
-                    console.log('complication ' + (n + 1) + ': ' + code);
-                    if (code === 'PERMISSION_DENIED' || code === 'PLUGIN_UNAVAILABLE' || code === 'INVALID_REQUEST') {
-                        sendAppText(n, '');
-                    }
-                }
-            }));
-        } catch (err) {
-            console.error('complication ' + (n + 1) + ' subscription failed', err);
+    if (appPreferred) {
+        appWanted.forEach(function(n) { subscribeReading(n, appPreferred[n]); });
+    }
+    var generation = ++appSlotGeneration;
+    appSlotReadings.forEach(function(slot) {
+        if (!slot.readings.length) { sendAppText(slot.n, ''); return; }
+        var texts = slot.readings.map(function() { return ''; });
+        // (the other kinds' places count as answered)
+        var arrived = slot.readings.map(function(reading) { return reading === null; });
+        var send = function() {
+            if (generation === appSlotGeneration) sendAppText(slot.n, joinReadings(texts));
+        };
+        slot.readings.forEach(function(reading, k) {
+            if (reading === null) return;
+            subscribeReading(slot.n, reading, function(text) {
+                texts[k] = text;
+                arrived[k] = true;
+                // (sent once each has answered, so the line doesn't flicker as they arrive)
+                if (arrived.every(function(a) { return a; })) send();
+            });
+        });
+        // one that never answers: show the others anyway ("--" in its place)
+        if (slot.readings.filter(function(r) { return r !== null; }).length > 1) {
+            setTimeout(function() {
+                if (arrived.every(function(a) { return a; })) return;
+                arrived = arrived.map(function() { return true; });
+                send();
+            }, 5000);
         }
     });
 }
 
 function updateAppComplications(settings) {
-    appWanted = Pebble_platform === 'aplite' ? [] : appComplicationsWanted(settings);   // aplite has no complications
-    if (!appWanted.length) {
-        if (appPreferredSubscription) { try { appPreferredSubscription.unsubscribe(); } catch (e) {} }
+    var aplite = Pebble_platform === 'aplite';   // aplite has no complications
+    appWanted = aplite ? [] : appComplicationsWanted(settings);
+    appSlotReadings = aplite ? [] : slotPluginReadings(settings);
+    if (!appWanted.length && appPreferredSubscription) {
+        try { appPreferredSubscription.unsubscribe(); } catch (e) {}
         appPreferredSubscription = null;
         appPreferred = null;
+    }
+    if (!appWanted.length && !appSlotReadings.length) {
         subscribeAppReadings();
         return;
     }
     if (typeof Pebble.subscribeToSource !== 'function') {   // a Pebble app without plugins
         appWanted.forEach(function(n) { sendAppText(n, ''); });
+        appSlotReadings.forEach(function(r) { sendAppText(r.n, ''); });
         return;
     }
-    if (appPreferredSubscription) {
-        subscribeAppReadings();
-        return;
+    if (appWanted.length && !appPreferredSubscription) {
+        try {
+            appPreferredSubscription = Pebble.subscribeToSource({
+                category: 'preferences',
+                item: 'complications',
+                onData: function(envelope) {
+                    appPreferred = ((envelope && envelope.instances) || []).map(function(instance) {
+                        var p = instance.properties || {};
+                        return {
+                            category: shortTextOf(p.category),
+                            item: shortTextOf(p.item),
+                            index: p.index && p.index.numericValue ? p.index.numericValue.value : 0,
+                            property: shortTextOf(p.property)
+                        };
+                    });
+                    subscribeAppReadings();
+                },
+                onError: function(err) { console.log('preferences/complications: ' + (err && err.code)); }
+            });
+        } catch (err) {
+            console.error('preferences/complications subscription failed', err);
+            appPreferredSubscription = null;
+        }
     }
-    try {
-        appPreferredSubscription = Pebble.subscribeToSource({
-            category: 'preferences',
-            item: 'complications',
-            onData: function(envelope) {
-                appPreferred = ((envelope && envelope.instances) || []).map(function(instance) {
-                    var p = instance.properties || {};
-                    return {
-                        category: shortTextOf(p.category),
-                        item: shortTextOf(p.item),
-                        index: p.index && p.index.numericValue ? p.index.numericValue.value : 0,
-                        property: shortTextOf(p.property)
-                    };
-                });
-                subscribeAppReadings();
-            },
-            onError: function(err) { console.log('preferences/complications: ' + (err && err.code)); }
-        });
-    } catch (err) {
-        console.error('preferences/complications subscription failed', err);
-        appPreferredSubscription = null;
-    }
+    subscribeAppReadings();
 }
 
 Pebble.addEventListener('ready', function(e) {

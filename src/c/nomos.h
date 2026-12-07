@@ -133,6 +133,11 @@ typedef struct ClaySettings {
   GColor BWBottomColor;
   bool LeadingZero12;     // "09:08" rather than "9:08" in 12-hour digital times
   bool LeadingZero24;     // and in 24-hour ones
+  // Each complication slot (SLOT_*) can show up to three items on one line: its kind above
+  // (TopSlot1/2, TextRow1/2) then these two (TEXT_ROW_*; none: TEXT_ROW_NONE), with SlotSep
+  // between them ('|', '/', ',', ';', ':', '.' or ' ')
+  uint8_t SlotItem[4][2];
+  char SlotSep[4];
 } __attribute__((__packed__)) ClaySettings;
 
 // Each complication slot's own custom text and time zone (SLOT_TOP1, SLOT_TOP2, SLOT_ROW1,
