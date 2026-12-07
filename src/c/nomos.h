@@ -138,7 +138,28 @@ typedef struct ClaySettings {
   // between them ('|', '/', ',', ';', ':', '.' or ' ')
   uint8_t SlotItem[4][2];
   char SlotSep[4];
+  // The hour numerals' size (Arabic and Roman), % of the usual size (DIGIT_SIZE_MIN-MAX)
+  uint8_t DigitSize;
+  // The inner ring of major tick marks' length, % of the usual length (INNER_TICK_MIN-MAX)
+  uint8_t InnerTickSize;
+  // The sub-dial's size, % of the usual (SUB_DIAL_MIN-MAX): it grows downwards, its top staying put
+  uint8_t SubDialSize;
+  // The date's size, % of the usual (DATE_SIZE_MIN-MAX): its bottom edge stays put
+  uint8_t DateSize;
 } __attribute__((__packed__)) ClaySettings;
+
+#define DIGIT_SIZE_DEFAULT 100
+#define DIGIT_SIZE_MIN 50
+#define DIGIT_SIZE_MAX 130
+#define INNER_TICK_DEFAULT 100
+#define INNER_TICK_MIN 50
+#define INNER_TICK_MAX 130
+#define SUB_DIAL_DEFAULT 100
+#define SUB_DIAL_MIN 100
+#define SUB_DIAL_MAX 160
+#define DATE_SIZE_DEFAULT 100
+#define DATE_SIZE_MIN 50
+#define DATE_SIZE_MAX 100
 
 // Each complication slot's own custom text and time zone (SLOT_TOP1, SLOT_TOP2, SLOT_ROW1,
 // SLOT_ROW2), kept under their own key: with them ClaySettings would pass the 256-byte limit.

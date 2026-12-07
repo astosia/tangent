@@ -39,10 +39,11 @@
 #define HAS_COMPLICATIONS
 #define HAS_TIMELINE_PINS
 #endif
-// Basalt, chalk and diorite (short of memory) offer the built-in complications and the Pebble
-// app's five only: no plugin reading picked in Tangent's settings (TEXT_ROW_PLUGIN), one item to a slot.
+// Basalt, chalk, diorite and flint (short of memory: 64KB) offer the built-in complications and the
+// Pebble app's five only: no plugin reading picked in Tangent's settings (TEXT_ROW_PLUGIN), one item
+// to a slot.
 #if defined(HAS_COMPLICATIONS) && !defined(PBL_PLATFORM_BASALT) && !defined(PBL_PLATFORM_CHALK) && \
-    !defined(PBL_PLATFORM_DIORITE)
+    !defined(PBL_PLATFORM_DIORITE) && !defined(PBL_PLATFORM_FLINT)
 #define HAS_SLOT_PLUGINS
 #define SLOT_EXTRA(slot, k) (settings.SlotItem[slot][k])
 #else
@@ -248,6 +249,8 @@ static int s_hours; //24h version
 static int s_month;
 static int seconds;
 static bool showSeconds;
+// The sub-dial as drawn, for SubDialSize (prv_update_subdial_size): its centre's y, radius and hand length
+static int s_sub_cy, s_sub_r, s_sub_hand;
 #ifdef HAS_WEATHER
 // Weather schedule: due once UpSlider minutes have passed since the last weather that actually
 // arrived (s_last_weather_fetch, saved across relaunches). Being anchored to the last success
@@ -669,6 +672,7 @@ static void layer_update_proc_qt(Layer *layer, GContext *ctx);
 static void layer_update_proc_bt(Layer *layer, GContext *ctx);
 static void draw_minute_hand(GContext *ctx, int angle, int length, int back_length, int rect_length_x, int rect_length_y, int corner_radius, GColor color);
 static void draw_hour_hand(GContext *ctx, int angle, int length, int back_length, int rect_length_x, int rect_length_y, int corner_radius, GColor color);
+static int prv_numeral_growth(void);
 static void draw_seconds_month_background(GContext *ctx);
 static void draw_month_hand(GContext *ctx, int angle, int length, int back_length, GColor color);
 static void draw_second_hand(GContext *ctx, int angle, int length, int back_length, GColor color);
@@ -788,6 +792,10 @@ static void prv_default_settings(void) {
   settings.TopDate1 = settings.TopDate2 = DATE_FMT_WEEKDAY_DAY;
   memset(settings.SlotItem, 0, sizeof settings.SlotItem);
   memset(settings.SlotSep, '|', sizeof settings.SlotSep);
+  settings.DigitSize = DIGIT_SIZE_DEFAULT;
+  settings.InnerTickSize = INNER_TICK_DEFAULT;
+  settings.SubDialSize = SUB_DIAL_DEFAULT;
+  settings.DateSize = DATE_SIZE_DEFAULT;
   #ifdef HAS_COMPLICATIONS
   prv_default_slot_data();
   #endif
@@ -1417,6 +1425,22 @@ static void prv_load_settings(void) {
     memset(settings.SlotItem, 0, sizeof settings.SlotItem);
     memset(settings.SlotSep, '|', sizeof settings.SlotSep);
   }
+  if (bytes_read <= (int)offsetof(ClaySettings, DigitSize) ||
+      settings.DigitSize < DIGIT_SIZE_MIN || settings.DigitSize > DIGIT_SIZE_MAX) {
+    settings.DigitSize = DIGIT_SIZE_DEFAULT;   // saved before the numerals' size could be chosen
+  }
+  if (bytes_read <= (int)offsetof(ClaySettings, InnerTickSize) ||
+      settings.InnerTickSize < INNER_TICK_MIN || settings.InnerTickSize > INNER_TICK_MAX) {
+    settings.InnerTickSize = INNER_TICK_DEFAULT;   // saved before the inner ticks' length could be chosen
+  }
+  if (bytes_read <= (int)offsetof(ClaySettings, SubDialSize) ||
+      settings.SubDialSize < SUB_DIAL_MIN || settings.SubDialSize > SUB_DIAL_MAX) {
+    settings.SubDialSize = SUB_DIAL_DEFAULT;   // saved before the sub-dial's size could be chosen
+  }
+  if (bytes_read <= (int)offsetof(ClaySettings, DateSize) ||
+      settings.DateSize < DATE_SIZE_MIN || settings.DateSize > DATE_SIZE_MAX) {
+    settings.DateSize = DATE_SIZE_DEFAULT;   // saved before the date's size could be chosen
+  }
   for (int i = 0; i < 4; i++) {
     for (int k = 0; k < 2; k++) {
       if (settings.SlotItem[i][k] > TEXT_ROW_LAST) { settings.SlotItem[i][k] = TEXT_ROW_NONE; }
@@ -1734,6 +1758,10 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   Tuple * shaketorefresh_t = dict_find(iter, MESSAGE_KEY_ShakeToRefreshWeather);
   Tuple * shaketopark_t = dict_find(iter, MESSAGE_KEY_ShakeToParkHands);
   Tuple * parkseconds_t = dict_find(iter, MESSAGE_KEY_ParkHandsSeconds);
+  Tuple * digitsize_t = dict_find(iter, MESSAGE_KEY_DigitSize);
+  Tuple * innertick_t = dict_find(iter, MESSAGE_KEY_InnerTickSize);
+  Tuple * subdialsize_t = dict_find(iter, MESSAGE_KEY_SubDialSize);
+  Tuple * datesize_t = dict_find(iter, MESSAGE_KEY_DateSize);
   Tuple *show_btqt_icons_t = dict_find(iter, MESSAGE_KEY_ShowBTQTIcons);
 
   if (show_btqt_icons_t) {
@@ -1773,6 +1801,38 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
 
   if (shaketopark_t) {
     settings.ShakeToParkHands = shaketopark_t->value->int32 != 0;
+    settings_changed = true;
+  }
+
+  if (datesize_t) {
+    int value = (int) datesize_t->value->int32;
+    if (value >= DATE_SIZE_MIN && value <= DATE_SIZE_MAX) {
+      settings.DateSize = value;
+    }
+    settings_changed = true;
+  }
+
+  if (subdialsize_t) {
+    int value = (int) subdialsize_t->value->int32;
+    if (value >= SUB_DIAL_MIN && value <= SUB_DIAL_MAX) {
+      settings.SubDialSize = value;
+    }
+    settings_changed = true;
+  }
+
+  if (innertick_t) {
+    int value = (int) innertick_t->value->int32;
+    if (value >= INNER_TICK_MIN && value <= INNER_TICK_MAX) {
+      settings.InnerTickSize = value;
+    }
+    settings_changed = true;
+  }
+
+  if (digitsize_t) {
+    int value = (int) digitsize_t->value->int32;
+    if (value >= DIGIT_SIZE_MIN && value <= DIGIT_SIZE_MAX) {
+      settings.DigitSize = value;
+    }
     settings_changed = true;
   }
 
@@ -2789,9 +2849,9 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
 ///second hand and second hand background
 
 static void draw_seconds_tick (GContext *ctx, int angle, int length, GColor border_color) {
-    GPoint origin = GPoint(config.seconds_circle_centre_x, config.seconds_circle_centre_y);
-      GPoint p1 = polar_to_point_offset(origin, angle, config.second_hand_a - length );
-      GPoint p2 = polar_to_point_offset(origin, angle, config.second_hand_a);
+    GPoint origin = GPoint(config.seconds_circle_centre_x, s_sub_cy);
+      GPoint p1 = polar_to_point_offset(origin, angle, s_sub_hand - length );
+      GPoint p2 = polar_to_point_offset(origin, angle, s_sub_hand);
     
  
     graphics_context_set_antialiased(ctx, true);
@@ -2802,7 +2862,7 @@ static void draw_seconds_tick (GContext *ctx, int angle, int length, GColor bord
 
 static void draw_seconds_month_background(GContext *ctx) {
 
-  GPoint origin = GPoint(config.seconds_circle_centre_x, config.seconds_circle_centre_y);
+  GPoint origin = GPoint(config.seconds_circle_centre_x, s_sub_cy);
 //  GPoint origin_offset = GPoint(origin.x + config.hands_shadow/2, origin.y + config.hands_shadow/2);
 
 #ifdef PBL_COLOR
@@ -2821,11 +2881,11 @@ static void draw_seconds_month_background(GContext *ctx) {
 
   // Draw the background shadow first, with a small offset
   graphics_context_set_fill_color(ctx, shadow_color);
-  graphics_fill_circle(ctx, origin_offset_minus, config.seconds_circle_radius);
+  graphics_fill_circle(ctx, origin_offset_minus, s_sub_r);
 
   // Draw a background coloured circle on top of the shadow
   graphics_context_set_fill_color(ctx, seconds_complication_color);
-  graphics_fill_circle(ctx, origin, config.seconds_circle_radius - 1 );
+  graphics_fill_circle(ctx, origin, s_sub_r - 1 );
 
   
   
@@ -2840,7 +2900,7 @@ static void draw_seconds_month_background(GContext *ctx) {
 }
 
 static void draw_month_hand(GContext *ctx, int angle, int length, int back_length, GColor color) {
-  GPoint origin = GPoint(config.seconds_circle_centre_x, config.seconds_circle_centre_y);
+  GPoint origin = GPoint(config.seconds_circle_centre_x, s_sub_cy);
   GPoint origin_offset = GPoint(origin.x + config.hands_shadow/2, origin.y + config.hands_shadow/2);
  // GPoint origin_offset_minus = GPoint(origin.x - config.hands_shadow/2, origin.y - config.hands_shadow/2);
 
@@ -2907,7 +2967,7 @@ static void draw_month_hand(GContext *ctx, int angle, int length, int back_lengt
 }
 
 static void draw_second_hand(GContext *ctx, int angle, int length, int back_length, GColor color) {
-  GPoint origin = GPoint(config.seconds_circle_centre_x, config.seconds_circle_centre_y);
+  GPoint origin = GPoint(config.seconds_circle_centre_x, s_sub_cy);
   GPoint origin_offset = GPoint(origin.x + config.hands_shadow/2, origin.y + config.hands_shadow/2);
  
   GPoint p1 = polar_to_point_offset(origin, angle + 180, back_length);
@@ -2973,7 +3033,7 @@ static void draw_second_hand(GContext *ctx, int angle, int length, int back_leng
 }
 
 static void draw_seconds_center(GContext *ctx, GColor minutes_color, GColor seconds_color) {
-  GPoint origin = GPoint(config.seconds_circle_centre_x, config.seconds_circle_centre_y);
+  GPoint origin = GPoint(config.seconds_circle_centre_x, s_sub_cy);
   graphics_context_set_antialiased(ctx, true);
 
   graphics_context_set_fill_color(ctx, seconds_color);
@@ -2999,6 +3059,13 @@ static void draw_hour_hand(GContext *ctx, int angle, int length, int back_length
   GPoint p2;
   GPoint p3;
   GPoint p4;
+
+  // Bigger or smaller numerals reach further in or less far (their outer edge stays put): the hand
+  // keeps the gap to them it has at the usual size
+  int trim = prv_numeral_growth();
+  length -= trim;
+  rect_length_x += trim;
+  rect_length_y += trim;
   
   #ifdef PBL_ROUND
       p1 = polar_to_point_offset(origin, angle + 180, back_length);
@@ -3252,7 +3319,9 @@ static void draw_major_tick (GContext *ctx, int angle, int length, GColor fill_c
     graphics_draw_line(ctx, p1, p2);
 }
 
-static void draw_major_tick_inner_set (GContext *ctx, int angle, int length, GColor fill_color, GColor border_color) {
+// An inner-ring major tick's ends, its inner end moved for `pct` (InnerTickSize: the outer end stays
+// put). Returns the inner end's distance from where it is at 100%, along the tick (+: further in).
+static void prv_inner_tick_points(int angle, int length, int pct, GPoint *a, GPoint *b) {
   #ifdef PBL_RECT
   GRect bounds = layer_get_unobstructed_bounds(s_canvas_layer);
   GRect full_bounds = layer_get_bounds (s_canvas_layer);
@@ -3285,10 +3354,192 @@ static void draw_major_tick_inner_set (GContext *ctx, int angle, int length, GCo
         }
       #endif
  
+    // the outer end stays put and the inner end moves in or out
+    if (pct != 100) {
+      int32_t d1 = (p1.x - origin.x) * (p1.x - origin.x) + (p1.y - origin.y) * (p1.y - origin.y);
+      int32_t d2 = (p2.x - origin.x) * (p2.x - origin.x) + (p2.y - origin.y) * (p2.y - origin.y);
+      GPoint outer = d1 > d2 ? p1 : p2;
+      GPoint *inner = d1 > d2 ? &p2 : &p1;
+      inner->x = outer.x + (inner->x - outer.x) * pct / 100;
+      inner->y = outer.y + (inner->y - outer.y) * pct / 100;
+    }
+    *a = p1;
+    *b = p2;
+}
+
+static void draw_major_tick_inner_set (GContext *ctx, int angle, int length, GColor fill_color, GColor border_color) {
+    GPoint p1, p2;
+    prv_inner_tick_points(angle, length, settings.InnerTickSize, &p1, &p2);
     graphics_context_set_antialiased(ctx, true);
     graphics_context_set_stroke_color(ctx, border_color);
     graphics_context_set_stroke_width(ctx, 3);
     graphics_draw_line(ctx, p1, p2);
+}
+
+// How much further in than usual the inner tick at 12 (angle -90) or 6 (90) reaches, in pixels
+static int prv_inner_tick_growth(int angle) {
+  #ifdef PBL_RECT
+  GRect bounds = layer_get_unobstructed_bounds(s_canvas_layer);
+  GRect full_bounds = layer_get_bounds (s_canvas_layer);
+  #else
+  GRect bounds = layer_get_bounds (s_canvas_layer);
+  GRect full_bounds = bounds;
+  #endif
+  int length = config.majorticklengthinner * bounds.size.h / full_bounds.size.h;
+  GPoint u1, u2, s1, s2;
+  prv_inner_tick_points(angle, length, 100, &u1, &u2);
+  prv_inner_tick_points(angle, length, settings.InnerTickSize, &s1, &s2);
+  // the inner end is the one nearer the middle: the larger y at 12, the smaller at 6
+  int usual = angle < 0 ? (u1.y > u2.y ? u1.y : u2.y) : (u1.y < u2.y ? u1.y : u2.y);
+  int now = angle < 0 ? (s1.y > s2.y ? s1.y : s2.y) : (s1.y < s2.y ? s1.y : s2.y);
+  return angle < 0 ? now - usual : usual - now;
+}
+
+// How much further in the numerals' inner edge reaches than at the usual size (negative: less
+// far), in pixels: their capitals are about 3/4 of the em tall, and their outer edge stays put
+// (prv_draw_numerals). 0 without numerals.
+static int prv_numeral_growth(void) {
+  if (settings.HourTicksOnly) {
+    return 0;
+  }
+  int base_em = settings.Roman ? config.font_size_digits - config.romanadjust : config.font_size_digits;
+  return (base_em * settings.DigitSize / 100 - base_em) * 3 / 4;
+}
+
+// Whether a sub-dial is showing (the seconds sub-dials only while the second hand is)
+static bool prv_subdial_drawn(void) {
+  switch (settings.SubDialChoice) {
+    case 0: return false;
+    case 1: case 2: return showSeconds || settings.AlwaysShowSubDial;
+    default: return true;
+  }
+}
+
+// "Make way": the complications under the 12 move down, and the text rows above the 6 move up, by
+// however much further in the 12 / 6 (or, with Hour Ticks Only, their inner tick marks) reach than
+// at the usual size, so they keep the gap they have at the usual sizes. Worked out on each full redraw.
+#ifdef HAS_COMPLICATIONS
+#define PBL_IF_COMPLICATIONS_ROWS() prv_text_rows_on()
+#else
+#define PBL_IF_COMPLICATIONS_ROWS() false
+#endif
+static int s_top_shift, s_bottom_shift;
+static void prv_update_make_way(void) {
+  int top = prv_numeral_growth(), bottom = settings.EnableDate ? 0 : top;
+  if (settings.HourTicksOnly) {
+    top = settings.showMajorTick ? prv_inner_tick_growth(-90) : 0;
+    bottom = (settings.showMajorTick && !settings.EnableDate) ? prv_inner_tick_growth(90) : 0;
+  }
+  top = top > 0 ? top : 0;
+  bottom = bottom > 0 ? bottom : 0;
+
+  // ...but no further than the room between the two: the top complications' lowest edge and the
+  // top of the text rows (or of the sub-dial) below them, at their usual places. Where there isn't
+  // room for all of it, each moves its share and the rest overlaps the numerals/ticks as before.
+  int top_end, below;
+  #ifdef HAS_COMPLICATIONS
+  bool rows = prv_text_rows_on();
+  if (!rows) {
+    bottom = 0;   // the text rows are all that moves up
+  }
+  int em2 = config.font_size_battery + 2;
+  top_end = settings.TopSlot2 != TEXT_ROW_NONE
+            ? config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z + config.forecast_offset + em2 * 85 / 100
+            : settings.TopSlot1 != TEXT_ROW_NONE
+            ? config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_y + config.font_size_battery * 85 / 100 : 0;
+  int row_em = config.font_size_date * TEXT_ROW_EM_PCT / 100;
+  int half_step = row_em * TEXT_ROW_CAP_PCT / 100 * (100 + TEXT_ROW_GAP_PCT) / 200;
+  below = rows ? config.seconds_circle_centre_y - half_step - row_em * TEXT_ROW_CAP_PCT / 200
+               : config.seconds_circle_centre_y - config.seconds_circle_radius;
+  #else   // aplite: the original top layout in the 16px font, and no text rows
+  bottom = 0;
+  top_end = settings.ShowForecast ? config.BatteryYOffset + 20 + 16 : config.BatteryYOffset + 4 + 16;
+  below = config.seconds_circle_centre_y - config.seconds_circle_radius;
+  #endif
+  if (top_end && (bottom || prv_subdial_drawn() || PBL_IF_COMPLICATIONS_ROWS())) {
+    // keeping at least the gap the two text rows have between them
+    #ifdef HAS_COMPLICATIONS
+    int gap = row_em * TEXT_ROW_CAP_PCT / 100 * TEXT_ROW_GAP_PCT / 100;
+    #else
+    int gap = 4;
+    #endif
+    int room = below - top_end - gap;
+    room = room > 0 ? room : 0;
+    if (top + bottom > room) {
+      int t = top * room / (top + bottom);
+      bottom = room - t;
+      top = t;
+    }
+  }
+  s_top_shift = top;
+  s_bottom_shift = bottom;
+}
+
+// The sub-dial's size (SubDialSize): it grows downwards, its top staying where it is, and its hands
+// with it; no further than leaves the date clear (or, without the date, inside the minute marks
+// round the edge). Worked out on each full redraw, before the layers that draw it.
+// How far down the date's top moves when it's made smaller (DateSize), so its bottom edge stays
+// put: its capitals end 85% of the em below fctx's "top" anchor. (Aplite's date doesn't scale.)
+static int prv_date_drop(void) {
+  #ifdef PBL_PLATFORM_APLITE
+  return 0;
+  #else
+  return (config.font_size_date - config.font_size_date * settings.DateSize / 100) * 85 / 100;
+  #endif
+}
+
+static void prv_update_subdial_size(void) {
+  int r = config.seconds_circle_radius;
+  int growth = r * (settings.SubDialSize - 100) / 100;
+  int screen_h = layer_get_bounds(s_bg_layer).size.h;
+  int limit;   // the lowest the sub-dial's edge may reach
+  if (settings.EnableDate) {
+    #ifdef PBL_PLATFORM_APLITE
+    limit = config.DateBottomYPosition + config.yOffset + config.yWeekdayDateOffset + 88 + 4 - 3;
+    #else   // the date's capitals start 5% of its em below fctx's "top" anchor
+    limit = screen_h - config.DateBottomYPosition + config.yOffset + config.yOffsetFctx + config.yWeekdayDateOffset
+            + config.font_size_date * settings.DateSize / 100 * 5 / 100 + prv_date_drop() - 3;
+    #endif
+  } else {
+    limit = screen_h - config.outertickinset - 1;
+  }
+  int room = (limit - (config.seconds_circle_centre_y + r)) / 2;   // the edge moves down twice the growth
+  if (growth > room) {
+    growth = room > 0 ? room : 0;
+  }
+  s_sub_r = r + growth;
+  s_sub_cy = config.seconds_circle_centre_y + growth;
+  s_sub_hand = config.second_hand_a * s_sub_r / r;
+}
+
+// Whether the sub-dial covers any of the 6 (or VI): then it isn't drawn at all, rather than a piece
+// of it showing below the sub-dial
+static bool prv_six_hidden(void) {
+  if (settings.HourTicksOnly || settings.EnableDate || !prv_subdial_drawn()) {
+    return false;
+  }
+  int sub_bottom = s_sub_cy + s_sub_r;
+  GRect full = layer_get_bounds(s_bg_layer);
+  #ifdef PBL_PLATFORM_APLITE
+  return sub_bottom >= full.size.h - 28 - 11 + 1 + 8;   // the top of the 6's figures (SixRect)
+  #else
+  // prv_draw_numerals' centre for the 6, at full size (the sub-dial only shows then)
+  int base_em = settings.Roman ? config.font_size_digits - config.romanadjust : config.font_size_digits;
+  int em = base_em * settings.DigitSize / 100;
+  int radius = full.size.w / 2 - config.digit_inset
+               - (settings.Roman ? config.romanadjust / 2 : 0) - (em - base_em) * 3 / 8;
+  return sub_bottom > full.size.h / 2 + radius - em * 3 / 8;   // the top of its capitals (3/4 em tall)
+  #endif
+}
+
+// Whether the sub-dial covers any of the inner tick mark at 6 (Hour Ticks Only): reaches its inner end
+static bool prv_six_tick_hidden(void) {
+  if (!prv_subdial_drawn()) {
+    return false;
+  }
+  GPoint a, b;
+  prv_inner_tick_points(90, config.majorticklengthinner, settings.InnerTickSize, &a, &b);
+  return s_sub_cy + s_sub_r > (a.y < b.y ? a.y : b.y);
 }
 
 static void draw_minor_tick(GContext *ctx, int angle, GColor border_color) {
@@ -3398,7 +3649,7 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
 
   if (!settings.HourTicksOnly) {
     graphics_draw_text(ctx, settings.Roman ? "XII" : "12", FontHour, TwelveRect, GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
-    if(!settings.EnableDate){
+    if(!settings.EnableDate && !prv_six_hidden()){
       graphics_draw_text(ctx, settings.Roman ? "VI" : "6", FontHour, SixRect, GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
     }
   }
@@ -3416,7 +3667,7 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
       if (!prv_text_row_text(SLOT_ROW1 + i, 0, rows[i], text, sizeof text, &icon)) {
         continue;
       }
-      int mid = config.seconds_circle_centre_y + (i ? 9 : -9);
+      int mid = config.seconds_circle_centre_y + (i ? 9 : -9) - s_bottom_shift;
       prv_draw_slot_aplite(ctx, text, icon, GRect(0, mid - 10, bounds.size.w, 20), 0);
     }
   }
@@ -3435,8 +3686,8 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
           !prv_text_row_text(SLOT_TOP1 + i, 0, kinds[i], text, sizeof text, &icon)) {
         continue;
       }
-      GRect box = i ? GRect(1, config.BatteryYOffset + 20, bounds.size.w, 20)
-                    : GRect(0, config.BatteryYOffset + (settings.EnableBatteryLine ? 0 : 4), bounds.size.w, 20);
+      GRect box = i ? GRect(1, config.BatteryYOffset + 20 + s_top_shift, bounds.size.w, 20)
+                    : GRect(0, config.BatteryYOffset + (settings.EnableBatteryLine ? 0 : 4) + s_top_shift, bounds.size.w, 20);
       prv_draw_slot_aplite(ctx, text, icon, box, i ? prv_top2_max_width(bounds) : 0);
     }
   }
@@ -3451,12 +3702,12 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
             snprintf(BatterytoDraw,sizeof(BatterytoDraw),"%d",s_battery_level);
 
       if (settings.EnableBatteryLine) {
-        GRect BatteryRect = GRect((bounds.size.w / 2) - 18, config.BatteryYOffset, 36, 40);
+        GRect BatteryRect = GRect((bounds.size.w / 2) - 18, config.BatteryYOffset + s_top_shift, 36, 40);
         graphics_context_set_text_color(ctx, settings.BWBatteryWeatherColor);
         graphics_draw_text(ctx, BatterytoDraw, FontBattery, BatteryRect, GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
       }
       else{
-        GRect BatteryRect = GRect((bounds.size.w / 2) - 18, config.BatteryYOffset + 4, 36, 40);
+        GRect BatteryRect = GRect((bounds.size.w / 2) - 18, config.BatteryYOffset + 4 + s_top_shift, 36, 40);
         graphics_context_set_text_color(ctx, settings.BWBatteryWeatherColor);
         graphics_draw_text(ctx, BatterytoDraw, FontBattery, BatteryRect, GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
       }
@@ -3689,6 +3940,47 @@ static void prv_draw_line(GContext *ctx, FContext *fctx, int slot, int x, int y,
   #endif
 }
 
+// The hour numerals (fctx; not aplite). `six`: NUMERALS_ALL, NUMERALS_NOT_SIX or NUMERALS_SIX_ONLY.
+// While a sub-dial shows, the 6 is drawn with the background (bg_update_proc) so the sub-dial
+// covers it, as on a traditional watch; the others are drawn with the rest of the text.
+#define NUMERALS_ALL 0
+#define NUMERALS_NOT_SIX 1
+#define NUMERALS_SIX_ONLY 2
+static void prv_draw_numerals(FContext *fctx, GRect bounds, GRect full_bounds, int six) {
+  // The numerals' size: the usual size (a little smaller for Roman), scaled by DigitSize. They
+  // keep their outer edge where it was, growing or shrinking towards the centre, so they stay
+  // clear of the tick marks round the edge (the capitals are about 3/4 of the em tall).
+  int scale_h = bounds.size.h, scale_full = full_bounds.size.h;
+  int base_em = settings.Roman ? config.font_size_digits - config.romanadjust : config.font_size_digits;
+  int em = base_em * settings.DigitSize / 100;
+  int radius = bounds.size.w / 2 * scale_h / scale_full - config.digit_inset
+               - (settings.Roman ? config.romanadjust / 2 : 0) - (em - base_em) * 3 / 8;
+  fctx_set_text_em_height(fctx, FCTX_Font, em * scale_h / scale_full);
+  fctx_set_fill_color(fctx, PBL_IF_BW_ELSE(settings.BWHourDigitsColor, settings.HourDigitsColor));
+  #ifdef PBL_RECT
+  FPoint center_digits = FPointI(bounds.size.w / 2 + 1, bounds.size.h / 2);
+  #else
+  FPoint center_digits = FPointI(full_bounds.size.w / 2 + 1, full_bounds.size.h / 2);
+  #endif
+  for (int i = 2; i <= 12; i += 2) {
+    if (i == 6 ? (settings.EnableDate || six == NUMERALS_NOT_SIX || prv_six_hidden()) : six == NUMERALS_SIX_ONLY) {
+      continue;   // (the date takes the 6's place)
+    }
+    char digit_string[6];
+    int32_t digit_angle_trig = (TRIG_MAX_ANGLE * (i * 30)) / 360;
+    // turned to follow the dial; the bottom half the other way up, so they read upright
+    int32_t digit_rotation = (i < 4 || i > 9) ? digit_angle_trig : digit_angle_trig + TRIG_MAX_ANGLE / 2;
+    get_digit_string(i, settings.Roman, digit_string, sizeof digit_string);
+    FPoint p = clockToCartesian(center_digits, INT_TO_FIXED(radius), digit_angle_trig);
+    prv_fill_text(fctx, digit_string, GTextAlignmentCenter, FTextAnchorMiddle, digit_rotation, p);
+  }
+}
+
+// Whether the 6 goes under the sub-dial (drawn by bg_update_proc): a sub-dial is showing at full size
+static bool prv_six_under_subdial(GRect bounds, GRect full_bounds) {
+  return !settings.HourTicksOnly && !settings.EnableDate && prv_subdial_drawn() && grect_equal(&bounds, &full_bounds);
+}
+
 static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
   SKIP_ON_FAST_FRAME();   // only the hands change: the saved face already has this
   
@@ -3708,68 +4000,8 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
 
   
   if (!settings.HourTicksOnly) {
-    if(!settings.EnableDate){
-       for (int i = 1; i < 13; i++) {
-        if (i % 2 == 0){
-          fctx_set_text_em_height(&fctx, FCTX_Font, settings.Roman ? ((config.font_size_digits-config.romanadjust) * bounds.size.h/full_bounds.size.h) : config.font_size_digits* bounds.size.h/full_bounds.size.h);
-          fctx_set_fill_color(&fctx, PBL_IF_BW_ELSE(settings.BWHourDigitsColor, settings.HourDigitsColor));
-          char digit_string[6];
-          int32_t digit_angle = i * 30 ;
-          int32_t digit_angle_trig = (TRIG_MAX_ANGLE * digit_angle) / 360;
-          int32_t digit_rotation; // = digit_angle_trig; // if you want rotation to match position angle
-
-          if(i < 4 || i > 9){
-                digit_rotation = digit_angle_trig;//  TRIG_MAX_ANGLE / 2;
-              }
-              else{
-                digit_rotation = digit_angle_trig + TRIG_MAX_ANGLE / 2;
-              }
-
-          fixed_t text_radius = INT_TO_FIXED(settings.Roman ? (bounds.size.w/2 * bounds.size.h/full_bounds.size.h) - config.digit_inset - config.romanadjust/2: (bounds.size.w/2 * bounds.size.h/full_bounds.size.h) - config.digit_inset );
-        
-          get_digit_string(i, settings.Roman, digit_string, sizeof digit_string);
-          #ifdef PBL_RECT
-          FPoint center_digits = FPointI(bounds.size.w / 2 + 1, bounds.size.h / 2);
-          #else
-          FPoint center_digits = FPointI(full_bounds.size.w / 2 + 1, full_bounds.size.h / 2);
-          #endif
-          FPoint p = clockToCartesian(center_digits, text_radius, digit_angle_trig);
-          prv_fill_text(&fctx, digit_string, GTextAlignmentCenter, FTextAnchorMiddle, digit_rotation, p);
-      
-        }
-       }
-      }
-      else{
-         for (int i = 1; i < 13; i++) {
-        if (i % 2 == 0 && i != 6){
-          fctx_set_text_em_height(&fctx, FCTX_Font, settings.Roman ? ((config.font_size_digits-config.romanadjust) * bounds.size.h/full_bounds.size.h) : config.font_size_digits* bounds.size.h/full_bounds.size.h);
-          fctx_set_fill_color(&fctx, PBL_IF_BW_ELSE(settings.BWHourDigitsColor, settings.HourDigitsColor));
-          char digit_string[6];
-          int32_t digit_angle = i * 30 ;
-          int32_t digit_angle_trig = (TRIG_MAX_ANGLE * digit_angle) / 360;
-          int32_t digit_rotation; // = digit_angle_trig; // if you want rotation to match position angle
-
-          if(i < 4 || i > 9){
-                digit_rotation = digit_angle_trig;//  TRIG_MAX_ANGLE / 2;
-              }
-              else{
-                digit_rotation = digit_angle_trig + TRIG_MAX_ANGLE / 2;
-              }
-
-          fixed_t text_radius = INT_TO_FIXED(settings.Roman ? (bounds.size.w/2 * bounds.size.h/full_bounds.size.h) - config.digit_inset - config.romanadjust/2: (bounds.size.w/2 * bounds.size.h/full_bounds.size.h) - config.digit_inset );
-        
-          get_digit_string(i, settings.Roman, digit_string, sizeof digit_string);
-          #ifdef PBL_RECT
-          FPoint center_digits = FPointI(bounds.size.w / 2 + 1, bounds.size.h / 2);
-          #else
-          FPoint center_digits = FPointI(full_bounds.size.w / 2 + 1, full_bounds.size.h / 2);
-          #endif
-          FPoint p = clockToCartesian(center_digits, text_radius, digit_angle_trig);
-          prv_fill_text(&fctx, digit_string, GTextAlignmentCenter, FTextAnchorMiddle, digit_rotation, p);
-      
-        }
-       }
-      }
+    prv_draw_numerals(&fctx, bounds, full_bounds,
+                      prv_six_under_subdial(bounds, full_bounds) ? NUMERALS_NOT_SIX : NUMERALS_ALL);
   }
 
   //draw weekday and date text
@@ -3783,14 +4015,15 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
 
     FPoint fulldate_pos;
 
-    int font_size_date = config.font_size_date * bounds.size.h/full_bounds.size.h;
+    // DateSize: smaller, with its bottom edge where it was
+    int font_size_date = config.font_size_date * settings.DateSize / 100 * bounds.size.h/full_bounds.size.h;
 
     int yOffset = config.yOffset;
     int yOffsetFctx = config.yOffsetFctx;
     int yWeekdayDateOffset = config.yWeekdayDateOffset;
   
       fulldate_pos.x = INT_TO_FIXED(bounds.size.w/2);
-      fulldate_pos.y = INT_TO_FIXED(bounds.size.h - config.DateBottomYPosition + yOffset + yOffsetFctx + yWeekdayDateOffset);
+      fulldate_pos.y = INT_TO_FIXED(bounds.size.h - config.DateBottomYPosition + yOffset + yOffsetFctx + yWeekdayDateOffset + prv_date_drop());
 
     fctx_set_text_em_height(&fctx, FCTX_Font, font_size_date);
 
@@ -3816,7 +4049,7 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
     GColor row_colour = PBL_IF_BW_ELSE(settings.BWBottomColor, settings.BottomColor);
     for (int i = 0; i < 2; i++) {
       prv_draw_line(ctx, &fctx, SLOT_ROW1 + i, config.seconds_circle_centre_x,
-                    config.seconds_circle_centre_y + (i ? half_step : -half_step), row_em, row_colour,
+                    config.seconds_circle_centre_y + (i ? half_step : -half_step) - s_bottom_shift, row_em, row_colour,
                     bounds.size.w - 8);
     }
   }
@@ -3836,7 +4069,7 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
       int em = i ? config.font_size_battery + 2 : config.font_size_battery;
       int top = i ? config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z + config.forecast_offset
                   : config.BatteryYOffset + config.yOffsetFctx + (settings.EnableBatteryLine ? config.battery_pos_z : config.battery_pos_y);
-      prv_draw_line(ctx, &fctx, SLOT_TOP1 + i, bounds.size.w / 2 + i, top + em * TOP_SLOT_CAP_MIDDLE_PCT / 100, em, top_colour,
+      prv_draw_line(ctx, &fctx, SLOT_TOP1 + i, bounds.size.w / 2 + i, top + s_top_shift + em * TOP_SLOT_CAP_MIDDLE_PCT / 100, em, top_colour,
                     i ? prv_top2_max_width(bounds) : bounds.size.w - 8);
     }
   }
@@ -3859,7 +4092,7 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
               if (settings.EnableBatteryLine) {
 
                   battery_pos.x = INT_TO_FIXED((bounds.size.w / 2 + 1));
-                  battery_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z)* bounds.size.h/full_bounds.size.h);
+                  battery_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z)* bounds.size.h/full_bounds.size.h + s_top_shift);
 
                   char BatterytoDraw[6];
                   snprintf(BatterytoDraw,sizeof(BatterytoDraw),"%d",s_battery_level);
@@ -3869,7 +4102,7 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
                 else { //shift the percentage text slightly when there's no battery line
 
                   battery_pos.x = INT_TO_FIXED((bounds.size.w / 2) );
-                  battery_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_y)* bounds.size.h/full_bounds.size.h);
+                  battery_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_y)* bounds.size.h/full_bounds.size.h + s_top_shift);
 
                   char BatterytoDraw[6];
                   snprintf(BatterytoDraw,sizeof(BatterytoDraw),"%d",s_battery_level);
@@ -3893,7 +4126,7 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
               if (settings.EnableBatteryLine) {
 
                   battery_pos.x = INT_TO_FIXED((bounds.size.w / 2 + 1));
-                  battery_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z)* bounds.size.h/full_bounds.size.h);
+                  battery_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z)* bounds.size.h/full_bounds.size.h + s_top_shift);
 
                   char BatterytoDraw[6];
                   snprintf(BatterytoDraw,sizeof(BatterytoDraw),"%d",s_battery_level);
@@ -3903,7 +4136,7 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
                 else { //shift the percentage text slightly when there's no battery line
 
                   battery_pos.x = INT_TO_FIXED((bounds.size.w / 2) );
-                  battery_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_y)* bounds.size.h/full_bounds.size.h);
+                  battery_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_y)* bounds.size.h/full_bounds.size.h + s_top_shift);
 
                   char BatterytoDraw[6];
                   snprintf(BatterytoDraw,sizeof(BatterytoDraw),"%d",s_battery_level);
@@ -3954,7 +4187,7 @@ static void layer_update_proc_seconds_hand(Layer *layer, GContext *ctx) {
     }
 
  // draw_seconds_month_background(ctx);
-  draw_second_hand(ctx, seconds_angle, config.second_hand_a, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWSecondsHandColor, settings.SecondsHandColor));
+  draw_second_hand(ctx, seconds_angle, s_sub_hand, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWSecondsHandColor, settings.SecondsHandColor));
   draw_seconds_center(ctx,  PBL_IF_BW_ELSE(settings.BWBackgroundColor1, settings.BackgroundColor1), PBL_IF_BW_ELSE(settings.BWSecondsHandColor, settings.SecondsHandColor));
 }
 
@@ -3992,13 +4225,13 @@ static void prv_draw_steps_subdial(GContext *ctx) {
   draw_seconds_month_background(ctx);
   GColor hand_colour = PBL_IF_BW_ELSE(settings.BWSecondsHandColor, settings.SecondsHandColor);
   #if defined(PBL_HEALTH)
-  GPoint origin = GPoint(config.seconds_circle_centre_x, config.seconds_circle_centre_y);
+  GPoint origin = GPoint(config.seconds_circle_centre_x, s_sub_cy);
   int32_t full = settings.SubDialChoice == SUBDIAL_STEPS_TARGET ? (int32_t)settings.StepTarget * 1000 : s_steps_avg_day;
   if (settings.SubDialChoice == SUBDIAL_STEPS_AVERAGE && full > 0 && s_steps_avg_now >= 0) {
     int32_t pace = s_steps_avg_now < full ? s_steps_avg_now : full;
     int marker_angle = (int)(pace * 360 / full) - 90;
-    int tip = config.second_hand_a - config.majorticklength - 1;
-    int rim = config.second_hand_a + 1;
+    int tip = s_sub_hand - config.majorticklength - 1;
+    int rim = s_sub_hand + 1;
     GPoint pts[3] = { polar_to_point_offset(origin, marker_angle, tip),
                       polar_to_point_offset(origin, marker_angle - STEPS_MARKER_HALF_DEG, rim),
                       polar_to_point_offset(origin, marker_angle + STEPS_MARKER_HALF_DEG, rim) };
@@ -4010,7 +4243,7 @@ static void prv_draw_steps_subdial(GContext *ctx) {
   if (full > 0 && s_steps_today >= 0) {
     int32_t steps = s_steps_today < full ? s_steps_today : full;
     int angle = (int)(steps * 360 / full) - 90;
-    draw_month_hand(ctx, angle, config.second_hand_a, config.second_hand_b, hand_colour);
+    draw_month_hand(ctx, angle, s_sub_hand, config.second_hand_b, hand_colour);
   }
   #endif
   draw_seconds_center(ctx, PBL_IF_BW_ELSE(settings.BWBackgroundColor1, settings.BackgroundColor1), hand_colour);
@@ -4038,7 +4271,7 @@ static void layer_update_proc_month_hand(Layer *layer, GContext *ctx) {
       // 9 is 75%, 6 is 50%, 3 is 25%. Uses the sub-dial hand 2 (month hand) colour.
       int battery_angle = battery_state_service_peek().charge_percent * 360 / 100 - 90;
       draw_seconds_month_background(ctx);
-      draw_month_hand(ctx, battery_angle, config.second_hand_a, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
+      draw_month_hand(ctx, battery_angle, s_sub_hand, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
       draw_seconds_center(ctx,  PBL_IF_BW_ELSE(settings.BWBackgroundColor1, settings.BackgroundColor1), PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
       return;
     }
@@ -4050,7 +4283,7 @@ static void layer_update_proc_month_hand(Layer *layer, GContext *ctx) {
 
 
     draw_seconds_month_background(ctx);
-    draw_month_hand(ctx, month_angle, config.second_hand_a, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
+    draw_month_hand(ctx, month_angle, s_sub_hand, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
    draw_seconds_center(ctx,  PBL_IF_BW_ELSE(settings.BWBackgroundColor1, settings.BackgroundColor1), PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
 
 }
@@ -4079,23 +4312,23 @@ static void layer_update_proc_tz(Layer *layer, GContext *ctx) {
       int hour_angle = ((remotehour * 60 + remoteminute) * 30) / 60 - 90;
       int minute_angle = (remoteminute * 6) - 90;
 
-      GPoint hand_origin = GPoint(config.seconds_circle_centre_x, config.seconds_circle_centre_y);
+      GPoint hand_origin = GPoint(config.seconds_circle_centre_x, s_sub_cy);
 
      draw_seconds_month_background(ctx);
     
      if (remoteminute != prv_tick_time->tm_min) {
-      draw_month_hand(ctx, hour_angle, config.second_hand_a * 3/4, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
+      draw_month_hand(ctx, hour_angle, s_sub_hand * 3/4, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
       if (remote_pm && settings.showremoteAMPM) {
-        GPoint pm_dot = polar_to_point_offset(hand_origin, hour_angle, (config.second_hand_a * 3/4)/2);
+        GPoint pm_dot = polar_to_point_offset(hand_origin, hour_angle, (s_sub_hand * 3/4)/2);
         graphics_context_set_fill_color(ctx, PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
         graphics_fill_circle(ctx, pm_dot, settings.MinuteHandThickness * 3 / 2);
       }
      }
      else{
-      draw_month_hand(ctx, hour_angle, config.second_hand_a , config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
+      draw_month_hand(ctx, hour_angle, s_sub_hand , config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
       draw_seconds_center(ctx,  PBL_IF_BW_ELSE(settings.BWBackgroundColor1, settings.BackgroundColor1), PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
       if (remote_pm && settings.showremoteAMPM) {
-        GPoint pm_dot = polar_to_point_offset(hand_origin, hour_angle, (config.second_hand_a)/2);
+        GPoint pm_dot = polar_to_point_offset(hand_origin, hour_angle, (s_sub_hand)/2);
         graphics_context_set_fill_color(ctx, PBL_IF_BW_ELSE(settings.BWMonthHandColor, settings.MonthHandColor));
         graphics_fill_circle(ctx, pm_dot, settings.MinuteHandThickness * 3 / 2);
       }
@@ -4103,7 +4336,7 @@ static void layer_update_proc_tz(Layer *layer, GContext *ctx) {
     
  
      if (remoteminute != prv_tick_time->tm_min) {
-       draw_second_hand(ctx, minute_angle, config.second_hand_a, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWSecondsHandColor, settings.SecondsHandColor));
+       draw_second_hand(ctx, minute_angle, s_sub_hand, config.second_hand_b,  PBL_IF_BW_ELSE(settings.BWSecondsHandColor, settings.SecondsHandColor));
        draw_seconds_center(ctx,  PBL_IF_BW_ELSE(settings.BWBackgroundColor1, settings.BackgroundColor1), PBL_IF_BW_ELSE(settings.BWSecondsHandColor, settings.SecondsHandColor)); 
       }
      
@@ -4137,7 +4370,7 @@ static void layer_update_proc_battery_line(Layer *layer, GContext *ctx) {
         int width_rect = (s_battery_level * config.battery_line) / 100 * bounds.size.h/full_bounds.size.h;
         int rect_x_pos = (bounds.size.w/2) - (width_rect/2);
 
-        GRect BatteryLineRect = GRect(rect_x_pos,config.BatteryLineYOffset * bounds.size.h/full_bounds.size.h,width_rect, 2);
+        GRect BatteryLineRect = GRect(rect_x_pos,config.BatteryLineYOffset * bounds.size.h/full_bounds.size.h + s_top_shift,width_rect, 2);
         graphics_context_set_antialiased(ctx, true);
         graphics_context_set_fill_color(ctx, PBL_IF_BW_ELSE(settings.BWMinHandBatLineColor, settings.BatteryLineColor));
         graphics_fill_rect(ctx,BatteryLineRect, 1, GCornersBottom);
@@ -4333,6 +4566,7 @@ static void weather_update_proc(Layer *layer, GContext *ctx) {
              weatherStale ? WEATHER_STALE_ICON : settings.iconnowstring);
 
     GRect IconNowRect = settings.EnableBatteryLine ? config.IconNowRect[0] : config.IconNowRect2[0];
+    IconNowRect.origin.y += s_top_shift;
     graphics_context_set_text_color(ctx, PBL_IF_BW_ELSE(settings.BWBatteryWeatherColor, settings.BatteryWeatherColor));
     graphics_draw_text(ctx, CondToDraw, FontWeatherIcons, IconNowRect, GTextOverflowModeFill, GTextAlignmentRight, NULL);
     }
@@ -4340,12 +4574,14 @@ static void weather_update_proc(Layer *layer, GContext *ctx) {
     if (settings.RainSoon && settings.ShowAlert) {
 
       GRect RainIconRect = config.RainIconRect[0];
+      RainIconRect.origin.y += s_top_shift;
       graphics_draw_text(ctx, safe_rain_amount(settings.RainAmount), FontWeatherIcons, RainIconRect, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
       
     }
 
     #ifdef BACKLIGHTON
     GRect WarningIconRect = config.WarningIconRect[0];
+    WarningIconRect.origin.y += s_top_shift;
     graphics_context_set_text_color(ctx, PBL_IF_BW_ELSE(settings.BWBatteryWeatherColor, settings.BatteryWeatherColor));
     graphics_draw_text(ctx, "\U0000F0ED", FontWeatherIcons, WarningIconRect, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     #else
@@ -4359,6 +4595,7 @@ static void weather_update_proc(Layer *layer, GContext *ctx) {
       }
 
       GRect WarningIconRect = config.WarningIconRect[0];
+      WarningIconRect.origin.y += s_top_shift;
       graphics_context_set_text_color(ctx, PBL_IF_BW_ELSE(settings.BWBatteryWeatherColor, settings.BatteryWeatherColor));
       graphics_draw_text(ctx, warnGlyph, FontWeatherIcons, WarningIconRect, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     }
@@ -4371,14 +4608,14 @@ static void weather_update_proc(Layer *layer, GContext *ctx) {
     if (SHOW_TOP_WEATHER()) {
       char TempToDraw[8];   // tempstring (up to 5) + "°" (2 bytes) + NUL
       snprintf(TempToDraw, sizeof(TempToDraw), "%s%s", settings.tempstring, "°");
-      GRect TempRect = GRect(bounds.size.w / 2 + 2, config.BatteryYOffset + (settings.EnableBatteryLine ? -2 : 2),
+      GRect TempRect = GRect(bounds.size.w / 2 + 2, config.BatteryYOffset + (settings.EnableBatteryLine ? -2 : 2) + s_top_shift,
                              bounds.size.w / 2 - 2, 24);
       graphics_draw_text(ctx, TempToDraw, FontDate, TempRect, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     }
     if (SHOW_TOP_FORECAST()) {
       char TempForeToDraw[14];
       snprintf(TempForeToDraw, sizeof(TempForeToDraw), "%s%s", settings.temphistring, "°");
-      GRect ForeRect = GRect(1, config.BatteryYOffset + 20, bounds.size.w, 20);
+      GRect ForeRect = GRect(1, config.BatteryYOffset + 20 + s_top_shift, bounds.size.w, 20);
       graphics_draw_text(ctx, TempForeToDraw, FontBattery, ForeRect, GTextOverflowModeFill, GTextAlignmentCenter, NULL);
     }
     #else
@@ -4399,7 +4636,7 @@ static void weather_update_proc(Layer *layer, GContext *ctx) {
               if (settings.EnableBatteryLine && SHOW_TOP_WEATHER()) {
 
                   temp_pos.x = INT_TO_FIXED((bounds.size.w / 2 + 2 ));
-                  temp_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z - 2 - 1)* bounds.size.h/full_bounds.size.h);
+                  temp_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z - 2 - 1)* bounds.size.h/full_bounds.size.h + s_top_shift);
 
                   char TempToDraw[8];   // tempstring (up to 5) + "°" (2 bytes) + NUL
                   //snprintf(BatterytoDraw,sizeof(BatterytoDraw),"%d",s_battery_level);
@@ -4411,7 +4648,7 @@ static void weather_update_proc(Layer *layer, GContext *ctx) {
                 else if (SHOW_TOP_WEATHER()) { //shift the text slightly when there's no battery line
 
                   temp_pos.x = INT_TO_FIXED((bounds.size.w / 2 + 2));
-                  temp_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_y - 2 - 1)* bounds.size.h/full_bounds.size.h);
+                  temp_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_y - 2 - 1)* bounds.size.h/full_bounds.size.h + s_top_shift);
 
                   char TempToDraw[8];   // tempstring (up to 5) + "°" (2 bytes) + NUL
                   //snprintf(BatterytoDraw,sizeof(BatterytoDraw),"%d",s_battery_level);
@@ -4428,7 +4665,7 @@ static void weather_update_proc(Layer *layer, GContext *ctx) {
                 FPoint fore_pos;
                 
                  fore_pos.x = INT_TO_FIXED((bounds.size.w / 2 + 1));
-                 fore_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z)* bounds.size.h/full_bounds.size.h + config.forecast_offset);
+                 fore_pos.y = INT_TO_FIXED((config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z)* bounds.size.h/full_bounds.size.h + config.forecast_offset + s_top_shift);
 
 
                 char TempForeToDraw[14];
@@ -4782,6 +5019,8 @@ static void bg_update_proc(Layer *layer, GContext *ctx) {
   }
   s_face_cache_valid = false;
   #endif
+  prv_update_make_way();   // the layers drawn after this one use these
+  prv_update_subdial_size();
 
   #ifdef PBL_RECT
   GRect bounds = layer_get_unobstructed_bounds(layer);
@@ -4837,9 +5076,26 @@ static void bg_update_proc(Layer *layer, GContext *ctx) {
           bool at_digit_position = (i % 2 == 0);
         #endif
         if (at_date_position || (at_digit_position && !settings.HourTicksOnly)) continue;
+        if (i == 6 && prv_six_tick_hidden()) continue;   // under the sub-dial
           draw_major_tick_inner_set(ctx, angle, config.majorticklengthinner* bounds.size.h/full_bounds.size.h, PBL_IF_BW_ELSE(settings.BWBackgroundColor1, settings.MajorTickColor), PBL_IF_BW_ELSE(settings.BWMajorTickColor, settings.MajorTickColor));
       }
     }
+
+  #ifndef PBL_PLATFORM_APLITE
+  // The 6, under the sub-dial (drawn after this layer), so the sub-dial covers it
+  {
+    GRect dial_bounds = layer_get_unobstructed_bounds(s_date_battery_logo_layer);
+    GRect dial_full = layer_get_bounds(s_date_battery_logo_layer);
+    #ifndef PBL_RECT
+    dial_bounds = dial_full;   // gabbro: Quick View doesn't shrink the face
+    #endif
+    FContext fctx;
+    if (prv_six_under_subdial(dial_bounds, dial_full) && prv_fctx_begin(&fctx, ctx)) {
+      prv_draw_numerals(&fctx, dial_bounds, dial_full, NUMERALS_SIX_ONLY);
+      fctx_deinit_context(&fctx);
+    }
+  }
+  #endif
 
 }
 
@@ -4979,6 +5235,7 @@ static void prv_window_load(Window *window) {
   layer_set_update_proc(s_canvas_second_hand, layer_update_proc_seconds_hand);
   layer_set_update_proc(s_canvas_month_hand, layer_update_proc_month_hand);
   layer_set_update_proc(s_canvas_tz, layer_update_proc_tz);
+  prv_update_subdial_size();   // (and again on every full redraw)
 
   //refresh weather on launch/relaunch
   #ifdef HAS_WEATHER
@@ -5080,7 +5337,7 @@ static void prv_init(void) {
   // the biggest message (no colours, plugin readings or extra items) is ~900 bytes
   const uint32_t inbox_size = 1024;
   #else
-  // flint: the biggest message (no colours) is ~990 bytes.
+  // flint: the biggest message (no colours, plugin readings or extra items) is ~900 bytes, as diorite.
   const uint32_t inbox_size = 1152;
   #endif
   // Outbox: big enough for a timeline-log event (3 x int32); the weather ping is smaller.

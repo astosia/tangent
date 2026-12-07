@@ -609,9 +609,15 @@ module.exports = function(minified) {
         setVisible(config.getItemByMessageKey("ParkHandsSeconds"), !!(park && park.get()));
     };
 
+    // The inner ticks' length only matters while the major tick marks show
+    var updateInnerTickVisibility = function() {
+        var major = config.getItemByMessageKey("showMajorTick");
+        setVisible(config.getItemByMessageKey("InnerTickSize"), !!(major && major.get()));
+    };
+
     // The date format only matters while the date is shown. (The date language always shows: the
     // complications' dates, week numbers and step separators follow it too.)
-    var DATE_OPTION_KEYS = ["DateFormat"];
+    var DATE_OPTION_KEYS = ["DateFormat", "DateSize"];
 
     var updateDateOptionsVisibility = function() {
         var enableDate = config.getItemByMessageKey("EnableDate");
@@ -629,6 +635,7 @@ module.exports = function(minified) {
         if (!ticksOnly) return;
 
         setVisible(config.getItemByMessageKey("Roman"), !ticksOnly.get());
+        setVisible(config.getItemByMessageKey("DigitSize"), !ticksOnly.get());
     };
 
     // The "Custom Colours" group (heading, preview and every colour picker) only shows when the
@@ -677,6 +684,8 @@ module.exports = function(minified) {
         { when: [1, 2, 6], ids: ["SECONDS_HEADING"], keys: ["SmoothSweep"] },
         // Steps vs your target
         { when: [7],       keys: ["StepTarget"] },
+        // Any sub-dial: its size
+        { when: [1, 2, 3, 4, 5, 6, 7, 8], keys: ["SubDialSize"] },
         // Sub-dial off: the text rows take its place
         { when: [0],       ids: ["TEXT_ROWS_HEADING"], keys: ["TextRow1", "TextRow2"] }
     ];
@@ -694,10 +703,10 @@ module.exports = function(minified) {
         slot.items = [slot.key, "SlotItemB" + slot.plugin, "SlotItemC" + slot.plugin];
         slot.sep = "SlotSep" + slot.plugin;
     });
-    // Basalt, chalk and diorite are short of memory: their complications are the built-in ones and
+    // Basalt, chalk, diorite and flint are short of memory: their complications are the built-in ones and
     // the Pebble app's five only (no plugin reading picked here, one item to a slot: index.js, nomos.c)
     var watchPlatform = (config.meta && config.meta.activeWatchInfo && config.meta.activeWatchInfo.platform) || "";
-    var slotPluginsOffered = ["basalt", "chalk", "diorite"].indexOf(watchPlatform) === -1;
+    var slotPluginsOffered = ["basalt", "chalk", "diorite", "flint"].indexOf(watchPlatform) === -1;
     // [kind, 2nd, 3rd] a slot shows ("0" for none; each only while the one before shows something)
     var slotKinds = function(slot) {
         var first = slotKind(slot);
@@ -981,7 +990,7 @@ module.exports = function(minified) {
         chalk:   { w: 180, h: 180, round: true,  bw: false, geom: "round", weather: true, noSlotPlugins: true },
         diorite: { w: 144, h: 168, round: false, bw: true,  geom: "bw", weather: true, noSlotPlugins: true },
         emery:   { w: 200, h: 228, round: false, bw: false, geom: "emery",   weather: true },
-        flint:   { w: 144, h: 168, round: false, bw: true,  geom: "bw", weather: true },
+        flint:   { w: 144, h: 168, round: false, bw: true,  geom: "bw", weather: true, noSlotPlugins: true },
         gabbro:  { w: 260, h: 260, round: true,  bw: false, geom: "gabbro",  weather: true }
     };
 
@@ -1356,6 +1365,10 @@ module.exports = function(minified) {
             roundForeground: screen.round || getBoolVal("ForegroundShape", true),
             roman: getBoolVal("Roman", false),
             hourTicksOnly: getBoolVal("HourTicksOnly", false),
+            digitSize: getIntVal("DigitSize", 100),
+            innerTickSize: getIntVal("InnerTickSize", 100),
+            subDialSize: getIntVal("SubDialSize", 100),
+            dateSize: getIntVal("DateSize", 100),
             enableDate: getBoolVal("EnableDate", true),
             dateFormat: getVal("DateFormat", "0"),
             dateLanguage: getVal("DateLanguage", "auto"),
@@ -1810,7 +1823,18 @@ module.exports = function(minified) {
             ];
         };
 
-        var innerTickEnds = function(angle) {
+        // nomos.c (draw_major_tick_inner_set): InnerTickSize moves the inner end, the outer end stays
+        var scaleInner = function(ends) {
+            var pct = m.innerTickSize;
+            if (pct === 100) return ends;
+            var d = function(p) { return (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy); };
+            var outerFirst = d(ends[0]) > d(ends[1]);
+            var outer = outerFirst ? ends[0] : ends[1], inner = outerFirst ? ends[1] : ends[0];
+            var moved = { x: outer.x + idiv((inner.x - outer.x) * pct, 100), y: outer.y + idiv((inner.y - outer.y) * pct, 100) };
+            return outerFirst ? [outer, moved] : [moved, outer];
+        };
+        var innerTickEnds = function(angle) { return scaleInner(innerTickEndsUsual(angle)); };
+        var innerTickEndsUsual = function(angle) {
             if (roundFg) {
                 return [
                     polarPoint(origin, angle, halfH - g.innertickinset),
@@ -1825,6 +1849,33 @@ module.exports = function(minified) {
                 edgeMinusInset(edge, angle, g.tick_inset_inner)
             ];
         };
+
+        // nomos.c (prv_date_drop): a smaller date keeps its bottom edge where it was (aplite's doesn't scale)
+        var dateDrop = m.aplite ? 0 : idiv((g.font_size_date - idiv(g.font_size_date * m.dateSize, 100)) * 85, 100);
+
+        // ---- Sub-dial size (nomos.c: prv_update_subdial_size): grows downwards, its top staying put,
+        // no further than leaves the date clear (or, without the date, inside the minute marks)
+        if (m.subdial !== 0 && m.subDialSize > 100) {
+            (function() {
+                var r = g.seconds_circle_radius;
+                var growth = idiv(r * (m.subDialSize - 100), 100);
+                var limit = !m.enableDate ? h - g.outertickinset - 1
+                          : m.aplite ? g.DateBottomYPosition + g.yOffset + g.yWeekdayDateOffset + 88 + 4 - 3
+                          : h - g.DateBottomYPosition + g.yOffset + g.yOffsetFctx + g.yWeekdayDateOffset + idiv(idiv(g.font_size_date * m.dateSize, 100) * 5, 100) + dateDrop - 3;
+                var room = idiv(limit - (g.seconds_circle_centre_y + r), 2);
+                if (growth > room) growth = Math.max(0, room);
+                var sized = {};
+                for (var k in g) { if (Object.prototype.hasOwnProperty.call(g, k)) sized[k] = g[k]; }
+                sized.seconds_circle_radius = r + growth;
+                sized.seconds_circle_centre_y = g.seconds_circle_centre_y + growth;
+                sized.second_hand_a = idiv(g.second_hand_a * (r + growth), r);
+                g = sized;
+            })();
+        }
+
+        // The sub-dial's lowest edge (nomos.c: prv_six_hidden, prv_six_tick_hidden): where it covers any of
+        // the 6 or of the inner tick at 6, those aren't drawn
+        var subBottom = m.subdial !== 0 ? g.seconds_circle_centre_y + g.seconds_circle_radius : -1;
 
         var i, ends;
         if (m.showMinorTick) {
@@ -1848,9 +1899,32 @@ module.exports = function(minified) {
                 var atDigitPosition = m.aplite ? (i === 0 || (i === 6 && !m.enableDate)) : (i % 2 === 0);
                 if (atDatePosition || (atDigitPosition && !m.hourTicksOnly)) continue;
                 ends = innerTickEnds(tickAngle);
+                if (i === 6 && subBottom > Math.min(ends[0].y, ends[1].y)) continue;   // under the sub-dial
                 line(ends[0], ends[1], 3, c.majorTick);
             }
         }
+
+        // ---- Hour numerals (nomos.c: prv_draw_numerals) ----
+        // which: 'all', 'notSix' or 'sixOnly'. While a sub-dial shows, the 6 goes under it (drawn
+        // before the sub-dial, which covers it) as on a traditional watch.
+        var drawNumerals = function(which) {
+            // scaled by DigitSize, keeping the numerals' outer edge where it was
+            var baseEm = m.roman ? g.font_size_digits - g.romanadjust : g.font_size_digits;
+            var digitEm = idiv(baseEm * m.digitSize, 100);
+            var digitRadius = idiv(w, 2) - g.digit_inset - (m.roman ? idiv(g.romanadjust, 2) : 0) - idiv((digitEm - baseEm) * 3, 8);
+            for (var hourNum = 2; hourNum <= 12; hourNum += 2) {
+                if (hourNum === 6 ? (m.enableDate || which === 'notSix' || subBottom > cy + digitRadius - idiv(digitEm * 3, 8)) : which === 'sixOnly') continue;
+                var digitAngle = hourNum * 30; // 0 = 12 o'clock, clockwise
+                // Digits are rotated to follow the dial; the ones on the bottom half are
+                // flipped so they still read upright.
+                var rotation = (hourNum < 4 || hourNum > 9) ? digitAngle : digitAngle + 180;
+                var px = cx + 1 + Math.sin(toRad(digitAngle)) * digitRadius;
+                var py = cy - Math.cos(toRad(digitAngle)) * digitRadius;
+                fctxText(m.roman ? ROMAN_DIGITS[hourNum] : String(hourNum), px, py, digitEm, c.hourDigits, 'center', 'middle', rotation);
+            }
+        };
+        var sixUnderSubdial = !m.aplite && !m.hourTicksOnly && !m.enableDate && m.subdial !== 0;
+        if (sixUnderSubdial) drawNumerals('sixOnly');
 
         // ---- Sub-dial (seconds / month / second timezone) ----
         var subOrigin = { x: g.seconds_circle_centre_x, y: g.seconds_circle_centre_y };
@@ -1972,25 +2046,11 @@ module.exports = function(minified) {
         } else if (m.aplite) {
             // Aplite only draws 12 (and 6 if the date is off), using a plain bitmap-style font
             boxText(m.roman ? "XII" : "12", 1 + idiv(w, 2), 6 + 1 - 4 + 2, 28, c.hourDigits);   // +2: the preview draws this font 2px higher than the watch does
-            if (!m.enableDate) {
+            if (!m.enableDate && subBottom < h - 28 - 11 + 1 + 8) {
                 boxText(m.roman ? "VI" : "6", 1 + idiv(w, 2), h - 28 - 11 + 1, 28, c.hourDigits);
             }
         } else {
-            var digitEm = m.roman ? g.font_size_digits - g.romanadjust : g.font_size_digits;
-            var digitRadius = idiv(w, 2) - g.digit_inset - (m.roman ? idiv(g.romanadjust, 2) : 0);
-
-            for (var hourNum = 2; hourNum <= 12; hourNum += 2) {
-                if (hourNum === 6 && m.enableDate) continue;
-
-                var digitAngle = hourNum * 30; // 0 = 12 o'clock, clockwise
-                // Digits are rotated to follow the dial; the ones on the bottom half are
-                // flipped so they still read upright.
-                var rotation = (hourNum < 4 || hourNum > 9) ? digitAngle : digitAngle + 180;
-                var px = cx + 1 + Math.sin(toRad(digitAngle)) * digitRadius;
-                var py = cy - Math.cos(toRad(digitAngle)) * digitRadius;
-
-                fctxText(m.roman ? ROMAN_DIGITS[hourNum] : String(hourNum), px, py, digitEm, c.hourDigits, 'center', 'middle', rotation);
-            }
+            drawNumerals(sixUnderSubdial ? 'notSix' : 'all');
         }
 
         if (m.enableDate) {
@@ -1998,10 +2058,63 @@ module.exports = function(minified) {
             if (m.aplite) {
                 boxText(dateText, idiv(w, 2), g.DateBottomYPosition + g.yOffset + g.yWeekdayDateOffset + 88, 20, c.date);
             } else {
-                fctxText(dateText, idiv(w, 2), h - g.DateBottomYPosition + g.yOffset + g.yOffsetFctx + g.yWeekdayDateOffset,
-                         g.font_size_date, c.date, 'center', 'top', 0);
+                fctxText(dateText, idiv(w, 2), h - g.DateBottomYPosition + g.yOffset + g.yOffsetFctx + g.yWeekdayDateOffset + dateDrop,
+                         idiv(g.font_size_date * m.dateSize, 100), c.date, 'center', 'top', 0);
             }
         }
+
+        // ---- Make way (nomos.c: prv_update_make_way) ----
+        // The complications under the 12 move down, and the text rows above the 6 move up, by however
+        // much further in the 12 / 6 (or, with Hour Ticks Only, their inner ticks) reach than usual.
+        (function() {
+            var tickGrowth = function(angle) {
+                var u = innerTickEndsUsual(angle), sc = scaleInner(u);
+                var pick = function(e) { return angle < 0 ? Math.max(e[0].y, e[1].y) : Math.min(e[0].y, e[1].y); };
+                return Math.round(angle < 0 ? pick(sc) - pick(u) : pick(u) - pick(sc));
+            };
+            var baseEm = m.roman ? g.font_size_digits - g.romanadjust : g.font_size_digits;
+            var top = (m.hourTicksOnly || m.aplite) ? 0 : idiv((idiv(baseEm * m.digitSize, 100) - baseEm) * 3, 4);
+            var bottom = m.enableDate ? 0 : top;
+            if (m.hourTicksOnly) {
+                top = m.showMajorTick ? tickGrowth(-90) : 0;
+                bottom = (m.showMajorTick && !m.enableDate) ? tickGrowth(90) : 0;
+            }
+            top = Math.max(0, top); bottom = Math.max(0, bottom);
+            // ...but no further than the room between the top complications and the text rows (or sub-dial)
+            var rows = !m.aplite && m.subdial === 0 && (m.slots[2] || m.slots[3]);
+            if (!rows) bottom = 0;
+            var topEnd, below;
+            if (m.aplite) {
+                topEnd = m.slots[1] ? g.BatteryYOffset + 20 + 16 : g.BatteryYOffset + 4 + 16;
+                below = g.seconds_circle_centre_y - g.seconds_circle_radius;
+            } else {
+                topEnd = m.slots[1] ? g.BatteryYOffset + g.yOffsetFctx + g.battery_pos_z + g.forecast_offset + idiv((g.font_size_battery + 2) * 85, 100)
+                       : m.slots[0] ? g.BatteryYOffset + g.yOffsetFctx + g.battery_pos_y + idiv(g.font_size_battery * 85, 100) : 0;
+                var rowEm0 = idiv(g.font_size_date * 75, 100);
+                var halfStep0 = idiv(idiv(rowEm0 * 80, 100) * 145, 200);
+                below = rows ? g.seconds_circle_centre_y - halfStep0 - idiv(rowEm0 * 80, 200)
+                             : g.seconds_circle_centre_y - g.seconds_circle_radius;
+            }
+            if (topEnd && (rows || m.subdial !== 0)) {
+                var gap = m.aplite ? 4 : idiv(idiv(idiv(g.font_size_date * 75, 100) * 80, 100) * 45, 100);
+                var room = Math.max(0, below - topEnd - gap);
+                if (top + bottom > room) {
+                    var t = idiv(top * room, top + bottom);
+                    bottom = room - t;
+                    top = t;
+                }
+            }
+            if (!top && !bottom) return;
+            var moved = {};
+            for (var k in g) { if (Object.prototype.hasOwnProperty.call(g, k)) moved[k] = g[k]; }
+            moved.BatteryYOffset += top;
+            moved.BatteryLineYOffset += top;
+            ["IconNowRect", "IconNowRect2", "RainIconRect", "WarningIconRect"].forEach(function(key) {
+                if (moved[key]) moved[key] = [moved[key][0], moved[key][1] + top, moved[key][2], moved[key][3]];
+            });
+            moved.seconds_circle_centre_y -= bottom;   // (only the text rows use it from here on)
+            g = moved;
+        })();
 
         // ---- Complication slots (nomos.c: prv_text_row_text) ----
         // Sample values: 10:08 (the hands' time), 6,432 steps, 80% battery, sunrise 06:52 and
@@ -2326,11 +2439,14 @@ module.exports = function(minified) {
         // Hour hand
         (function() {
             var off = shift(origin, hs, hs);
-            var len = idiv(w, 3) - (roundFg ? g.analogue_hand_a : g.analogue_hand_c);
+            // nomos.c (prv_numeral_growth): the hand keeps the gap to the numerals it has at the usual size
+            var baseEm = m.roman ? g.font_size_digits - g.romanadjust : g.font_size_digits;
+            var trim = (m.hourTicksOnly || m.aplite) ? 0 : idiv((idiv(baseEm * m.digitSize, 100) - baseEm) * 3, 4);
+            var len = idiv(w, 3) - (roundFg ? g.analogue_hand_a : g.analogue_hand_c) - trim;
             var p1 = polarPoint(origin, hourAngle24 + 180, m.backLen);
-            var p2 = handEnd(origin, hourAngle24, len, g.hour_hand_p2x, g.hour_hand_p2y, g.corner_radius_hourhand);
+            var p2 = handEnd(origin, hourAngle24, len, g.hour_hand_p2x + trim, g.hour_hand_p2y + trim, g.corner_radius_hourhand);
             var p3 = polarPoint(off, hourAngle24 + 180, m.backLen);
-            var p4 = handEnd(off, hourAngle24, len, g.hour_hand_p2x, g.hour_hand_p2y, g.corner_radius_hourhand);
+            var p4 = handEnd(off, hourAngle24, len, g.hour_hand_p2x + trim, g.hour_hand_p2y + trim, g.corner_radius_hourhand);
 
             if (c.shadowOn) {
                 shadowLine(p3, p4, m.hourThickness, c.shadow);
@@ -2546,7 +2662,7 @@ module.exports = function(minified) {
         "PreviewPlatformOverride",
         "ForegroundShape", "Roman", "EnableDate", "DateFormat", "DateLanguage",
         "EnableBattery", "EnableBatteryLine", "ShowBTQTIcons", "showMajorTick", "showMinorTick",
-        "SubDialChoice", "StepTarget", "TextRow1", "TextRow2", "SlotPlugin1", "SlotPlugin2", "SlotPlugin3", "SlotPlugin4", "SlotSep1", "SlotSep2", "SlotSep3", "SlotSep4", "SlotItemB1", "SlotItemB2", "SlotItemB3", "SlotItemB4", "SlotItemC1", "SlotItemC2", "SlotItemC3", "SlotItemC4", "ShowAMPM", "LeadingZero12", "LeadingZero24", "StepSeparator", "TopSlot1", "TopSlot2", "TopDate1", "TopDate2", "SlotText1", "SlotText2", "SlotText3", "SlotText4", "SlotLabel1", "SlotLabel3", "SlotLabel4", "TextRowDate1", "TextRowDate2", "PrecipInches", "showremoteAMPM", "UseWeather", "WeatherUnit", "ShowCurrent", "ShowForecast", "ShowAlert", "HourTicksOnly",
+        "SubDialChoice", "StepTarget", "TextRow1", "TextRow2", "SlotPlugin1", "SlotPlugin2", "SlotPlugin3", "SlotPlugin4", "SlotSep1", "SlotSep2", "SlotSep3", "SlotSep4", "SlotItemB1", "SlotItemB2", "SlotItemB3", "SlotItemB4", "SlotItemC1", "SlotItemC2", "SlotItemC3", "SlotItemC4", "ShowAMPM", "LeadingZero12", "LeadingZero24", "StepSeparator", "TopSlot1", "TopSlot2", "TopDate1", "TopDate2", "SlotText1", "SlotText2", "SlotText3", "SlotText4", "SlotLabel1", "SlotLabel3", "SlotLabel4", "TextRowDate1", "TextRowDate2", "PrecipInches", "showremoteAMPM", "UseWeather", "WeatherUnit", "ShowCurrent", "ShowForecast", "ShowAlert", "HourTicksOnly", "DigitSize", "InnerTickSize", "SubDialSize", "DateSize",
         "MinuteHandThickness", "HourHandThickness", "MinuteCentreSize", "HourCentreSize",
         "InnerCentreSize", "BackSize", "BackLen",
         "ShadowOn", "BackgroundStyle", "ThemeSelect", "BackgroundColor1", "MinuteHandShadowColor", "MajorTickColor",
@@ -2973,6 +3089,12 @@ module.exports = function(minified) {
             parkHands.on('change', updateParkHandsVisibility);
         }
         updateParkHandsVisibility();
+
+        var majorTicks = config.getItemByMessageKey("showMajorTick");
+        if (majorTicks) {
+            majorTicks.on('change', updateInnerTickVisibility);
+        }
+        updateInnerTickVisibility();
 
         var enableDate = config.getItemByMessageKey("EnableDate");
         if (enableDate) {

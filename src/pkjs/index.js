@@ -17,9 +17,9 @@ Object.keys(messageKeys).forEach(function(name) {
 
 var Pebble_platform = (Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo().platform) || 'aplite';
 var isbw = (Pebble_platform === 'aplite' || Pebble_platform === 'diorite' || Pebble_platform === 'flint');
-// Basalt, chalk and diorite are short of memory: their complications are the built-in ones and the
+// Basalt, chalk, diorite and flint are short of memory: their complications are the built-in ones and the
 // Pebble app's five only (no plugin readings picked in Tangent, one item to a slot). Aplite has none.
-var slotPlugins = ['aplite', 'basalt', 'chalk', 'diorite'].indexOf(Pebble_platform) === -1;
+var slotPlugins = ['aplite', 'basalt', 'chalk', 'diorite', 'flint'].indexOf(Pebble_platform) === -1;
 var SLOT_PLUGIN_KEYS = [
     'SlotItemB1', 'SlotItemB2', 'SlotItemB3', 'SlotItemB4', 'SlotItemC1', 'SlotItemC2', 'SlotItemC3', 'SlotItemC4',
     'SlotSep1', 'SlotSep2', 'SlotSep3', 'SlotSep4'
@@ -49,7 +49,9 @@ var APLITE_SKIP_KEYS = [
     'SlotText1', 'SlotText2', 'SlotText3', 'SlotText4', 'ShowAMPM', 'LeadingZero12', 'LeadingZero24',
     'StepSeparator', 'StepTarget', 'BWBottomColor', 'TimelinePins',
     'SlotItemB1', 'SlotItemB2', 'SlotItemB3', 'SlotItemB4', 'SlotItemC1', 'SlotItemC2', 'SlotItemC3', 'SlotItemC4',
-    'SlotSep1', 'SlotSep2', 'SlotSep3', 'SlotSep4'
+    'SlotSep1', 'SlotSep2', 'SlotSep3', 'SlotSep4',
+    // aplite's numerals and date are a fixed-size font
+    'DigitSize', 'DateSize'
 ];
 
 // Keys that only matter on colour watches. To minimise the number of keys sent to
@@ -670,7 +672,7 @@ function slotKinds(settings) {
     return SLOT_KIND_KEYS.map(function(key, i) {
         var items = [(i >= 2 && !rowsOn) ? '0' : String(settings[key] === undefined ? '0' : settings[key])];
         if (!slotPlugins) {   // basalt/chalk: one item, and no plugin reading
-            if (items[0] === PLUGIN_READING_KIND) items[0] = '0';   // (basalt/chalk/diorite)
+            if (items[0] === PLUGIN_READING_KIND) items[0] = '0';   // (basalt/chalk/diorite/flint)
             return [items[0], '0', '0'];
         }
         ['SlotItemB', 'SlotItemC'].forEach(function(prefix, k) {

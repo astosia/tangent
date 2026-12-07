@@ -61,6 +61,27 @@ module.exports = [
         "defaultValue": false
       },
       {
+        "type": "slider",
+        "messageKey": "DigitSize",
+        "label": "Hour Numeral Size (%)",
+        "description": "Numbers and Roman numerals. Default = 100",
+        "defaultValue": 100,
+        "min": 50,
+        "max": 130,
+        "step": 5,
+        "capabilities": ["NOT_PLATFORM_APLITE"]
+      },
+      {
+        "type": "slider",
+        "messageKey": "InnerTickSize",
+        "label": "Inner Major Tickmark Length (%)",
+        "description": "The inner ring of hour marks, between the numerals (and at every hour with Hour Ticks Only). Default = 100",
+        "defaultValue": 100,
+        "min": 50,
+        "max": 130,
+        "step": 5
+      },
+      {
         "type": "toggle",
         "label": "Show Date (at bottom of dial)",
         "messageKey": "EnableDate",
@@ -226,6 +247,27 @@ module.exports = [
       },
       {
         "type": "slider",
+        "messageKey": "SubDialSize",
+        "label": "Sub-dial Size (%)",
+        "description": "Grows downwards from its top, and stops short of the date (so with the date on there's only a little room). Default = 100",
+        "defaultValue": 100,
+        "min": 100,
+        "max": 160,
+        "step": 5
+      },
+      {
+        "type": "slider",
+        "messageKey": "DateSize",
+        "label": "Date Size (%)",
+        "description": "Make the date smaller to give a bigger sub-dial more room (its bottom edge stays put). Default = 100",
+        "defaultValue": 100,
+        "min": 50,
+        "max": 100,
+        "step": 5,
+        "capabilities": ["NOT_PLATFORM_APLITE"]
+      },
+      {
+        "type": "slider",
         "messageKey": "StepTarget",
         "capabilities": ["HEALTH"],
         "label": "Daily step target",
@@ -279,7 +321,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Top: then",
         "description": "A second item on the same line",
@@ -378,7 +421,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Top: and then",
         "description": "A third item on the same line",
@@ -477,7 +521,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Top: separator",
         "description": "Shown between the items on this line",
@@ -565,7 +610,7 @@ module.exports = [
       {
         "type": "input",
         "messageKey": "SlotPlugin1",
-        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE","NOT_PLATFORM_FLINT"],
         "label": "Top plugin reading",
         "description": "From the plugins installed in the Pebble app",
         "defaultValue": ""
@@ -573,7 +618,7 @@ module.exports = [
       {
         "type": "input",
         "messageKey": "SlotPluginIndex1",
-        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE","NOT_PLATFORM_FLINT"],
         "label": "Top plugin reading: which one",
         "description": "This reading has several entries: the first in the list (e.g. your next event), or a particular one",
         "defaultValue": "1"
@@ -608,7 +653,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Top, second row: then",
         "description": "A second item on the same line",
@@ -675,7 +721,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Top, second row: and then",
         "description": "A third item on the same line",
@@ -742,7 +789,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Top, second row: separator",
         "description": "Shown between the items on this line (long lines are cut off here)",
@@ -781,7 +829,7 @@ module.exports = [
       {
         "type": "input",
         "messageKey": "SlotPlugin2",
-        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE","NOT_PLATFORM_FLINT"],
         "label": "Top, second row plugin reading",
         "description": "From the plugins installed in the Pebble app",
         "defaultValue": ""
@@ -789,7 +837,7 @@ module.exports = [
       {
         "type": "input",
         "messageKey": "SlotPluginIndex2",
-        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE","NOT_PLATFORM_FLINT"],
         "label": "Top, second row plugin reading: which one",
         "description": "This reading has several entries: the first in the list (e.g. your next event), or a particular one",
         "defaultValue": "1"
@@ -838,7 +886,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Top row: then",
         "description": "A second item on the same line",
@@ -937,7 +986,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Top row: and then",
         "description": "A third item on the same line",
@@ -1036,7 +1086,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Top row: separator",
         "description": "Shown between the items on this line",
@@ -1124,7 +1175,7 @@ module.exports = [
       {
         "type": "input",
         "messageKey": "SlotPlugin3",
-        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE","NOT_PLATFORM_FLINT"],
         "label": "Top row plugin reading",
         "description": "From the plugins installed in the Pebble app",
         "defaultValue": ""
@@ -1132,7 +1183,7 @@ module.exports = [
       {
         "type": "input",
         "messageKey": "SlotPluginIndex3",
-        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE","NOT_PLATFORM_FLINT"],
         "label": "Top row plugin reading: which one",
         "description": "This reading has several entries: the first in the list (e.g. your next event), or a particular one",
         "defaultValue": "1"
@@ -1174,7 +1225,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Bottom row: then",
         "description": "A second item on the same line",
@@ -1273,7 +1325,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Bottom row: and then",
         "description": "A third item on the same line",
@@ -1372,7 +1425,8 @@ module.exports = [
           "HEALTH",
           "NOT_PLATFORM_BASALT",
           "NOT_PLATFORM_CHALK",
-          "NOT_PLATFORM_DIORITE"
+          "NOT_PLATFORM_DIORITE",
+          "NOT_PLATFORM_FLINT"
         ],
         "label": "Bottom row: separator",
         "description": "Shown between the items on this line",
@@ -1460,7 +1514,7 @@ module.exports = [
       {
         "type": "input",
         "messageKey": "SlotPlugin4",
-        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE","NOT_PLATFORM_FLINT"],
         "label": "Bottom row plugin reading",
         "description": "From the plugins installed in the Pebble app",
         "defaultValue": ""
@@ -1468,7 +1522,7 @@ module.exports = [
       {
         "type": "input",
         "messageKey": "SlotPluginIndex4",
-        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE"],
+        "capabilities": ["NOT_PLATFORM_APLITE", "NOT_PLATFORM_BASALT", "NOT_PLATFORM_CHALK", "NOT_PLATFORM_DIORITE","NOT_PLATFORM_FLINT"],
         "label": "Bottom row plugin reading: which one",
         "description": "This reading has several entries: the first in the list (e.g. your next event), or a particular one",
         "defaultValue": "1"
