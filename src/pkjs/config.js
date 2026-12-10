@@ -285,6 +285,17 @@ module.exports = [
         "description": "Two slots at the top of the face. Pebble app complications 1-5 are the readings listed on the Pebble app's Plugins > Complications tab, in that order."
       },
       {
+        "type": "slider",
+        "messageKey": "TopCompSize",
+        "label": "Top complications text size (%)",
+        "description": "Bigger text. Past the size two lines have room for, only the Top slot shows (or the second, if Top is off), centred where the two were. Default = 100",
+        "defaultValue": 100,
+        "min": 100,
+        "max": 200,
+        "step": 5,
+        "capabilities": ["NOT_PLATFORM_APLITE"]
+      },
+      {
         "type": "select",
         "messageKey": "TopSlot1",
         "capabilities": ["HEALTH"],
@@ -848,6 +859,17 @@ module.exports = [
         "id": "TEXT_ROWS_HEADING",
         "defaultValue": "Bottom complications",
         "description": "Two rows of text above the date, shown while the sub-dial is off. Pebble app complications 1-5 are the readings listed on the Pebble app's Plugins > Complications tab, in that order."
+      },
+      {
+        "type": "slider",
+        "messageKey": "BottomCompSize",
+        "label": "Bottom complications text size (%)",
+        "description": "Bigger text. Past the size two rows have room for, only the Top row shows (or the bottom one, if the Top row is off), centred where the two were. Default = 100",
+        "defaultValue": 100,
+        "min": 100,
+        "max": 200,
+        "step": 5,
+        "capabilities": ["NOT_PLATFORM_APLITE"]
       },
       {
         "type": "select",

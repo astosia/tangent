@@ -51,7 +51,7 @@ var APLITE_SKIP_KEYS = [
     'SlotItemB1', 'SlotItemB2', 'SlotItemB3', 'SlotItemB4', 'SlotItemC1', 'SlotItemC2', 'SlotItemC3', 'SlotItemC4',
     'SlotSep1', 'SlotSep2', 'SlotSep3', 'SlotSep4',
     // aplite's numerals and date are a fixed-size font
-    'DigitSize', 'DateSize'
+    'DigitSize', 'DateSize', 'TopCompSize', 'BottomCompSize'
 ];
 
 // Keys that only matter on colour watches. To minimise the number of keys sent to
@@ -549,6 +549,15 @@ Pebble.addEventListener('webviewclosed', function(e) {
 
     pending.then(function(finalSettings) {
         stripKeys(finalSettings, PHONE_ONLY_KEYS);
+        // typed text: no emoji, and whole characters that fit the watch's buffers (11 and 3 bytes)
+        ['SlotText1', 'SlotText2', 'SlotText3', 'SlotText4'].forEach(function(key) {
+            var k = messageKeys[key];
+            if (typeof finalSettings[k] === 'string') finalSettings[k] = watchText(finalSettings[k], 11);
+        });
+        ['SlotLabel1', 'SlotLabel3', 'SlotLabel4'].forEach(function(key) {
+            var k = messageKeys[key];
+            if (typeof finalSettings[k] === 'string') finalSettings[k] = watchText(finalSettings[k], 3);
+        });
         if (isbw) {
             stripKeys(finalSettings, COLOUR_ONLY_KEYS);
         }
@@ -652,8 +661,8 @@ function updatePhoneBattery(settings) {
 var APP_COMPLICATION_FIRST = 16;
 var APP_COMPLICATION_COUNT = 5;
 var PLUGIN_READING_KIND = '21';
-var APP_TEXT_MAX = 15;        // the Pebble app's list (AppText1-5)
-var SLOT_TEXT_MAX = 39;       // a slot's own readings (AppText6-9), up to three
+var APP_TEXT_MAX = 15;        // the Pebble app's list (AppText1-5), in bytes
+var SLOT_TEXT_MAX = 39;       // a slot's own readings (AppText6-9), up to three, in bytes
 var READING_JOIN = '^';
 var PIECE_JOIN = '\u001f';    // between a slot's readings, one for each of its items
 var SLOT_KIND_KEYS = ['TopSlot1', 'TopSlot2', 'TextRow1', 'TextRow2'];
@@ -719,8 +728,24 @@ function slotPluginReadings(settings) {
     return out;
 }
 
+// Emoji (and the symbol blocks they share): Tangent's fonts can't draw them, so they're taken out of
+// text for the watch. (No regex "u" flag, for older JavaScript engines.)
+var EMOJI = /\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|\uD83E[\uDC00-\uDFFF]|\uDB40[\uDC20-\uDC7F]|[\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0E\uFE0F\u200D\u20E3]|[\uD800-\uDFFF]/g;
+function utf8Bytes(text) { return unescape(encodeURIComponent(text)).length; }
+// Text the watch can show, in at most `bytes` bytes of UTF-8 (its buffers are bytes: "é" is two,
+// "€" three), cut between whole characters, never in the middle of one
+function watchText(text, bytes) {
+    var out = '';
+    var chars = Array.from(String(text || '').replace(EMOJI, '').replace(/  +/g, ' '));
+    for (var i = 0; i < chars.length; i++) {
+        if (utf8Bytes(out + chars[i]) > bytes) break;
+        out += chars[i];
+    }
+    return out;
+}
+
 function sendAppText(n, text, retries) {
-    text = String(text || '').slice(0, n >= APP_COMPLICATION_COUNT ? SLOT_TEXT_MAX : APP_TEXT_MAX);
+    text = watchText(text, n >= APP_COMPLICATION_COUNT ? SLOT_TEXT_MAX : APP_TEXT_MAX);
     if (appTextSent[n] === text && retries === undefined) return;
     appTextSent[n] = text;
     var msg = {};
@@ -769,8 +794,8 @@ function joinReadings(texts) {
     var fixed = texts.length - 1;
     var words = 0;
     texts.forEach(function(t) { if (isTime(t)) fixed += t.length; else if (t) words++; });
-    var room = words ? Math.max(2, Math.floor((SLOT_TEXT_MAX - fixed) / words)) : 0;
-    return texts.map(function(t) { return isTime(t) ? t : t.slice(0, room); }).join(PIECE_JOIN);
+    var room = words ? Math.max(2, Math.floor((SLOT_TEXT_MAX - fixed) / words)) : 0;   // bytes each
+    return texts.map(function(t) { return isTime(t) ? t : watchText(t, room); }).join(PIECE_JOIN);
 }
 
 function subscribeReading(n, reading, onText) {

@@ -50,10 +50,11 @@
 #define SLOT_EXTRA(slot, k) TEXT_ROW_NONE
 #endif
 #ifdef HAS_COMPLICATIONS
-// (drawn in their original places only while alone in their slot)
-#define SHOW_TOP_BATTERY() (settings.TopSlot1 == TEXT_ROW_BATTERY && SLOT_EXTRA(0, 0) == 0)
-#define SHOW_TOP_WEATHER() (settings.TopSlot1 == TEXT_ROW_WEATHER && SLOT_EXTRA(0, 0) == 0)
-#define SHOW_TOP_FORECAST() (settings.TopSlot2 == TEXT_ROW_FORECAST && SLOT_EXTRA(1, 0) == 0)
+// The battery value, current weather and forecast are drawn as any other complication, at the same
+// size as the rest (prv_top_em), rather than in their original places and sizes (aplite still does)
+#define SHOW_TOP_BATTERY() false
+#define SHOW_TOP_WEATHER() false
+#define SHOW_TOP_FORECAST() false
 #else
 #define SHOW_TOP_BATTERY() (settings.EnableBattery && !(settings.UseWeather && settings.ShowCurrent))
 #define SHOW_TOP_WEATHER() (settings.ShowCurrent)
@@ -118,6 +119,9 @@
 // The phone icon (dripicons' device-mobile, a full em tall from the baseline): its box top this %
 // of its size above the text's cap middle, which centres it on the capitals as the sun icons are
 #define PHONE_ICON_TOP_PCT 54
+// The current weather's icon sits a little higher, centred a touch above its temperature's capitals
+// (as the old fixed top layout had it)
+#define WEATHER_ICON_TOP_PCT 85
 #define PHONE_ICON "$"
 
 // A setting sent as a number or as text ("1"): Clay sends select values as text, sliders as numbers
@@ -196,6 +200,34 @@ static GFont
 
 #ifdef HAS_COMPLICATIONS
 static GFont FontPhoneIcon;   // the phone battery complication's icon
+
+// The complications' size (TopCompSize, BottomCompSize), worked out on each full redraw by
+// prv_update_comp_layout: whether each side is down to its first line, as past what two lines
+// leave room for
+static bool s_top_one_line, s_bottom_one_line;
+// While drawing a complication made bigger: the smallest it may shrink to (its usual size) to fit
+// its width before it's cut short; 0 otherwise
+static int s_fit_min_em;
+// The biggest the one top line may be (its em): its capitals, and the battery line under them,
+// stop short of the hands' centre
+static int s_top_one_max_em;
+// How far up the top lines may grow (the 12, or its tick, and the Bluetooth/Quiet Time icons'
+// bottom, with a 5px gap), how far up the two lines have grown, and where the one line's centre is
+static int s_top_upper, s_top_up, s_top_one_y;
+// The same for the text rows, growing downwards: how far down they may reach (the date's top, or the
+// 6 or its tick, with a gap), how far down the two have grown, the one line's centre and biggest em
+static int s_bottom_lower, s_bottom_down, s_bottom_one_y, s_bottom_one_max_em;
+#define TOP_SCALED() true   // (the top lines are always laid out by prv_top_line_place)
+// The smaller watches' icons are smaller (WEATHER_ICON_PX); once a complication's text is as big as
+// emery's top line (BIG_ICON_EM) its icon is drawn in emery's bigger icon fonts, loaded only then
+#if !defined(PBL_PLATFORM_EMERY) && !defined(PBL_PLATFORM_GABBRO)
+#define HAS_BIG_ICON_SWAP
+#define BIG_ICON_EM 20
+#define BIG_WEATHER_ICON_PX 20
+#define BIG_SUN_ICON_PX 16
+#define BIG_PHONE_ICON_PX 16
+static GFont FontWeatherIconsBig, FontSunIconsBig, FontPhoneIconBig;
+#endif
 
 // The phone's battery (0-100), as the phone last sent it; -1 until it does (not kept: the phone
 // sends it again whenever the watchface starts)
@@ -796,6 +828,8 @@ static void prv_default_settings(void) {
   settings.InnerTickSize = INNER_TICK_DEFAULT;
   settings.SubDialSize = SUB_DIAL_DEFAULT;
   settings.DateSize = DATE_SIZE_DEFAULT;
+  settings.TopCompSize = COMP_SIZE_DEFAULT;
+  settings.BottomCompSize = COMP_SIZE_DEFAULT;
   #ifdef HAS_COMPLICATIONS
   prv_default_slot_data();
   #endif
@@ -1441,6 +1475,14 @@ static void prv_load_settings(void) {
       settings.DateSize < DATE_SIZE_MIN || settings.DateSize > DATE_SIZE_MAX) {
     settings.DateSize = DATE_SIZE_DEFAULT;   // saved before the date's size could be chosen
   }
+  if (bytes_read <= (int)offsetof(ClaySettings, TopCompSize) ||
+      settings.TopCompSize < COMP_SIZE_MIN || settings.TopCompSize > COMP_SIZE_MAX) {
+    settings.TopCompSize = COMP_SIZE_DEFAULT;   // saved before the complications' size could be chosen
+  }
+  if (bytes_read <= (int)offsetof(ClaySettings, BottomCompSize) ||
+      settings.BottomCompSize < COMP_SIZE_MIN || settings.BottomCompSize > COMP_SIZE_MAX) {
+    settings.BottomCompSize = COMP_SIZE_DEFAULT;
+  }
   for (int i = 0; i < 4; i++) {
     for (int k = 0; k < 2; k++) {
       if (settings.SlotItem[i][k] > TEXT_ROW_LAST) { settings.SlotItem[i][k] = TEXT_ROW_NONE; }
@@ -1592,6 +1634,18 @@ static bool apply_colour_theme(const char *id, Tuple *shadow_t) {
 #endif
 
 // AppMessage inbox handler
+// If text was cut short in the middle of a character (UTF-8: 2-4 bytes), drop the part left over,
+// so the font code never meets half a character
+static void prv_utf8_tidy(char *s) {
+  size_t n = strlen(s);
+  size_t start = n, floor = n < 4 ? 0 : n - 4;
+  while (start > floor && ((uint8_t)s[start - 1] & 0xC0) == 0x80) start--;   // continuation bytes
+  if (start == 0) return;
+  uint8_t lead = (uint8_t)s[start - 1];
+  size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+  if (need > 1 && (n - (start - 1)) < need) s[start - 1] = '\0';
+}
+
 static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) {
 #ifdef LOG
   APP_LOG(APP_LOG_LEVEL_INFO, "Received message");
@@ -1736,7 +1790,9 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
       Tuple *t = dict_find(iter, app_text_keys[i]);
       if (t && t->type == TUPLE_CSTRING) {
         size_t size;
-        snprintf(prv_app_text_buffer(i, &size), size, "%s", t->value->cstring);
+        char *buffer = prv_app_text_buffer(i, &size);
+        snprintf(buffer, size, "%s", t->value->cstring);
+        prv_utf8_tidy(buffer);
         app_text_changed = true;
       }
     }
@@ -1758,10 +1814,6 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   Tuple * shaketorefresh_t = dict_find(iter, MESSAGE_KEY_ShakeToRefreshWeather);
   Tuple * shaketopark_t = dict_find(iter, MESSAGE_KEY_ShakeToParkHands);
   Tuple * parkseconds_t = dict_find(iter, MESSAGE_KEY_ParkHandsSeconds);
-  Tuple * digitsize_t = dict_find(iter, MESSAGE_KEY_DigitSize);
-  Tuple * innertick_t = dict_find(iter, MESSAGE_KEY_InnerTickSize);
-  Tuple * subdialsize_t = dict_find(iter, MESSAGE_KEY_SubDialSize);
-  Tuple * datesize_t = dict_find(iter, MESSAGE_KEY_DateSize);
   Tuple *show_btqt_icons_t = dict_find(iter, MESSAGE_KEY_ShowBTQTIcons);
 
   if (show_btqt_icons_t) {
@@ -1804,36 +1856,26 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
     settings_changed = true;
   }
 
-  if (datesize_t) {
-    int value = (int) datesize_t->value->int32;
-    if (value >= DATE_SIZE_MIN && value <= DATE_SIZE_MAX) {
-      settings.DateSize = value;
+  // The size sliders (% of the usual): each kept to its range
+  {
+    static const struct { const uint32_t *key; uint16_t offset; uint8_t min, max; } sizes[] = {
+      { &MESSAGE_KEY_DigitSize, offsetof(ClaySettings, DigitSize), DIGIT_SIZE_MIN, DIGIT_SIZE_MAX },
+      { &MESSAGE_KEY_InnerTickSize, offsetof(ClaySettings, InnerTickSize), INNER_TICK_MIN, INNER_TICK_MAX },
+      { &MESSAGE_KEY_SubDialSize, offsetof(ClaySettings, SubDialSize), SUB_DIAL_MIN, SUB_DIAL_MAX },
+      { &MESSAGE_KEY_DateSize, offsetof(ClaySettings, DateSize), DATE_SIZE_MIN, DATE_SIZE_MAX },
+      { &MESSAGE_KEY_TopCompSize, offsetof(ClaySettings, TopCompSize), COMP_SIZE_MIN, COMP_SIZE_MAX },
+      { &MESSAGE_KEY_BottomCompSize, offsetof(ClaySettings, BottomCompSize), COMP_SIZE_MIN, COMP_SIZE_MAX },
+    };
+    for (unsigned k = 0; k < ARRAY_LENGTH(sizes); k++) {
+      Tuple *t = dict_find(iter, *sizes[k].key);
+      if (t) {
+        int value = prv_tuple_int(t);
+        if (value >= sizes[k].min && value <= sizes[k].max) {
+          ((uint8_t *)&settings)[sizes[k].offset] = value;
+        }
+        settings_changed = true;
+      }
     }
-    settings_changed = true;
-  }
-
-  if (subdialsize_t) {
-    int value = (int) subdialsize_t->value->int32;
-    if (value >= SUB_DIAL_MIN && value <= SUB_DIAL_MAX) {
-      settings.SubDialSize = value;
-    }
-    settings_changed = true;
-  }
-
-  if (innertick_t) {
-    int value = (int) innertick_t->value->int32;
-    if (value >= INNER_TICK_MIN && value <= INNER_TICK_MAX) {
-      settings.InnerTickSize = value;
-    }
-    settings_changed = true;
-  }
-
-  if (digitsize_t) {
-    int value = (int) digitsize_t->value->int32;
-    if (value >= DIGIT_SIZE_MIN && value <= DIGIT_SIZE_MAX) {
-      settings.DigitSize = value;
-    }
-    settings_changed = true;
   }
 
   if (parkseconds_t) {
@@ -1935,6 +1977,7 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   for (int i = 0; i < SLOT_COUNT; i++) {
     if (slottext_t[i]) {
       snprintf(s_slots.Text[i], sizeof(s_slots.Text[i]), "%s", slottext_t[i]->value->cstring);
+      prv_utf8_tidy(s_slots.Text[i]);
       slots_changed = true;
     }
   }
@@ -1990,6 +2033,7 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   for (int i = 0; i < SLOT_COUNT; i++) {
     if (slotlabel_t[i]) {
       snprintf(s_slots.Label[i], sizeof(s_slots.Label[i]), "%s", slotlabel_t[i]->value->cstring);
+      prv_utf8_tidy(s_slots.Label[i]);
       rows_changed = true;
     }
     if (slotoffset_t[i]) {
@@ -2435,6 +2479,9 @@ static bool prv_text_rows_on(void) {
 // (only while it's alone in its slot)
 static bool prv_top_slot_is_classic(int top, uint8_t kind) {
   if (SLOT_EXTRA(top, 0) != TEXT_ROW_NONE) { return false; }
+  #ifdef HAS_COMPLICATIONS
+  return false;   // (drawn as any other complication: see SHOW_TOP_BATTERY)
+  #endif
   return top == 0 ? (kind == TEXT_ROW_BATTERY || kind == TEXT_ROW_WEATHER) : kind == TEXT_ROW_FORECAST;
 }
 
@@ -2783,18 +2830,33 @@ static bool prv_text_row_text(int slot, int item, uint8_t row, char *out, size_t
 
 // The font a complication's icon is drawn in, its pixel size, and how far (in % of that size) its
 // box top sits above the text's cap middle
-static GFont prv_slot_icon_font(const char *icon, int *px, int *top_pct) {
+static GFont prv_slot_icon_font(const char *icon, int em, int *px, int *top_pct) {
   *top_pct = TEXT_ROW_ICON_TOP_PCT;
+  #ifdef HAS_BIG_ICON_SWAP
+  bool big = em >= BIG_ICON_EM && FontWeatherIconsBig;
+  #else
+  (void)em;
+  #endif
   if (strcmp(icon, PHONE_ICON) == 0) {
     *px = PHONE_ICON_PX;
     *top_pct = PHONE_ICON_TOP_PCT;
+    #ifdef HAS_BIG_ICON_SWAP
+    if (big) { *px = BIG_PHONE_ICON_PX; return FontPhoneIconBig; }
+    #endif
     return FontPhoneIcon;
   }
   if (strcmp(icon, "\U0000F051") == 0 || strcmp(icon, "\U0000F052") == 0) {
     *px = SUN_ICON_PX;
+    #ifdef HAS_BIG_ICON_SWAP
+    if (big) { *px = BIG_SUN_ICON_PX; return FontSunIconsBig; }
+    #endif
     return FontSunIcons;
   }
   *px = WEATHER_ICON_PX;
+  *top_pct = WEATHER_ICON_TOP_PCT;
+  #ifdef HAS_BIG_ICON_SWAP
+  if (big) { *px = BIG_WEATHER_ICON_PX; return FontWeatherIconsBig; }
+  #endif
   return FontWeatherIcons;
 }
 
@@ -3475,6 +3537,217 @@ static void prv_update_make_way(void) {
   s_bottom_shift = bottom;
 }
 
+#ifdef HAS_COMPLICATIONS
+// ---- The complications' size (TopCompSize, BottomCompSize) ----
+// The top lines' em and capitals' middle at the usual size, before making way (as drawn before)
+// Both top lines are the text rows' size (whatever they show), so all four complications match
+// at 100%. Their capitals' middles are where the battery value's and forecast's always were.
+static int prv_top_em(int i) {
+  (void)i;
+  return config.font_size_date * TEXT_ROW_EM_PCT / 100;   // (prv_row_em)
+}
+static int prv_top_mid(int i) {
+  int top = i ? config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z + config.forecast_offset
+              : config.BatteryYOffset + config.yOffsetFctx + (settings.EnableBatteryLine ? config.battery_pos_z : config.battery_pos_y);
+  return top + (i ? config.font_size_battery + 2 : config.font_size_battery) * TOP_SLOT_CAP_MIDDLE_PCT / 100;
+}
+// The space the two top lines' capitals take at the usual size: top and bottom
+static int prv_top_band_top(void) {
+  return prv_top_mid(0) - prv_top_em(0) * TEXT_ROW_CAP_PCT / 200;
+}
+static int prv_top_band_bottom(void) {
+  return prv_top_mid(1) + prv_top_em(1) * TEXT_ROW_CAP_PCT / 200;
+}
+// Where something at `y` (the usual size, before making way) at the top goes when the two lines are
+// made bigger: they grow as a whole, upwards first (as far as there's room under the 12), then down
+static int prv_top_scaled_y(int y) {
+  int t = prv_top_band_top();
+  return t + (y - t) * settings.TopCompSize / 100 + s_top_shift - s_top_up;
+}
+// Top slot i's text size before it's made bigger (prv_top_em)
+static int prv_top_text_em(int i) {
+  return prv_top_em(i);
+}
+// Top slot i's capitals' middle and em, as drawn. Down to one line: centred in the space the two took
+static void prv_top_line_place(int i, int *y, int *em) {
+  *em = prv_top_text_em(i) * settings.TopCompSize / 100;
+  if (s_top_one_line && *em > s_top_one_max_em) {
+    *em = s_top_one_max_em > prv_top_text_em(i) ? s_top_one_max_em : prv_top_text_em(i);
+  }
+  *y = s_top_one_line ? s_top_one_y : prv_top_scaled_y(prv_top_mid(i));
+}
+// The text rows' em at the usual size, and their capitals' middles' distance from the centre
+static int prv_row_em(void) {
+  return config.font_size_date * TEXT_ROW_EM_PCT / 100;
+}
+static int prv_row_half_step(int em) {
+  return em * TEXT_ROW_CAP_PCT / 100 * (100 + TEXT_ROW_GAP_PCT) / 200;
+}
+// Text row i's capitals' middle and em, as drawn: the two grow as a whole, evening out the gaps
+// above and below; down to one line, it's centred between the hands' centre and the date (or the 6)
+static void prv_row_place(int i, int *y, int *em) {
+  int e = prv_row_em(), half = prv_row_half_step(e);
+  int centre = config.seconds_circle_centre_y - s_bottom_shift;
+  *em = e * settings.BottomCompSize / 100;
+  if (s_bottom_one_line) {
+    if (*em > s_bottom_one_max_em) {
+      *em = s_bottom_one_max_em > e ? s_bottom_one_max_em : e;
+    }
+    *y = s_bottom_one_y;
+    return;
+  }
+  // (s_bottom_down: how much of the growth goes downwards)
+  int bottom = centre + half + e * TEXT_ROW_CAP_PCT / 200;
+  *y = bottom + s_bottom_down - (bottom - (centre + (i ? half : -half))) * settings.BottomCompSize / 100;
+}
+// Which top slot / text row a side shows when down to one line: the first, or the second if the
+// first is empty
+static int prv_one_line_top_slot(void) {
+  return (settings.TopSlot1 == TEXT_ROW_NONE && settings.TopSlot2 != TEXT_ROW_NONE) ? 1 : 0;
+}
+static int prv_one_line_row(void) {
+  return (settings.TextRow1 == TEXT_ROW_NONE && settings.TextRow2 != TEXT_ROW_NONE) ? 1 : 0;
+}
+
+#ifdef HAS_BIG_ICON_SWAP
+static void prv_load_big_icons(bool on) {
+  if (on == (FontWeatherIconsBig != NULL)) { return; }
+  if (on) {
+    FontWeatherIconsBig = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_WEATHERICONS_20));
+    FontSunIconsBig = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_SUNICONS_16));
+    FontPhoneIconBig = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PHONEICON_16));
+    if (!FontWeatherIconsBig || !FontSunIconsBig || !FontPhoneIconBig) {
+      prv_load_big_icons(false);   // short of memory: keep to the small ones
+    }
+    return;
+  }
+  if (FontWeatherIconsBig) { fonts_unload_custom_font(FontWeatherIconsBig); }
+  if (FontSunIconsBig) { fonts_unload_custom_font(FontSunIconsBig); }
+  if (FontPhoneIconBig) { fonts_unload_custom_font(FontPhoneIconBig); }
+  FontWeatherIconsBig = FontSunIconsBig = FontPhoneIconBig = NULL;
+}
+#endif
+
+// The highest the top lines may reach: below the 12 (at its chosen size, DigitSize; its capitals
+// are about 3/4 of the em, centred on its place), or with numerals off, below the inner tick at
+// 12; and below the Bluetooth and Quiet Time icons beside it. With a 5px gap.
+static int prv_top_upper_limit(void) {
+  GRect full = layer_get_bounds(s_bg_layer);
+  int lowest = 0;
+  if (!settings.HourTicksOnly) {
+    int base_em = settings.Roman ? config.font_size_digits - config.romanadjust : config.font_size_digits;
+    int em = base_em * settings.DigitSize / 100;
+    int radius = full.size.w / 2 - config.digit_inset - (settings.Roman ? config.romanadjust / 2 : 0) - (em - base_em) * 3 / 8;
+    lowest = full.size.h / 2 - radius + em * 3 / 8;
+  } else if (settings.showMajorTick) {
+    GPoint a, b;
+    prv_inner_tick_points(-90, config.majorticklengthinner, settings.InnerTickSize, &a, &b);
+    lowest = a.y > b.y ? a.y : b.y;
+  }
+  if (settings.ShowBTQTIcons) {
+    int icons = config.BTIconRect[0].origin.y + 18;   // the 16px icons' bottom
+    lowest = icons > lowest ? icons : lowest;
+  }
+  return lowest + 5;
+}
+
+static int prv_date_drop(void);
+// The lowest the text rows may reach: above the date (at its chosen size, DateSize), or with the
+// date off, above the 6 (at its size, DigitSize), or with numerals off, the inner tick at 6, or
+// failing those the tick marks round the edge. With a 5px gap.
+static int prv_bottom_lower_limit(void) {
+  GRect full = layer_get_bounds(s_bg_layer);
+  int highest;
+  if (settings.EnableDate) {   // the date's capitals start 5% of its em below fctx's "top" anchor
+    highest = full.size.h - config.DateBottomYPosition + config.yOffset + config.yOffsetFctx + config.yWeekdayDateOffset
+              + config.font_size_date * settings.DateSize / 100 * 5 / 100 + prv_date_drop();
+  } else if (!settings.HourTicksOnly) {
+    int base_em = settings.Roman ? config.font_size_digits - config.romanadjust : config.font_size_digits;
+    int em = base_em * settings.DigitSize / 100;
+    int radius = full.size.w / 2 - config.digit_inset - (settings.Roman ? config.romanadjust / 2 : 0) - (em - base_em) * 3 / 8;
+    highest = full.size.h / 2 + radius - em * 3 / 8;
+  } else if (settings.showMajorTick) {
+    GPoint a, b;
+    prv_inner_tick_points(90, config.majorticklengthinner, settings.InnerTickSize, &a, &b);
+    highest = a.y < b.y ? a.y : b.y;
+  } else {
+    highest = full.size.h - config.outertickinset - 1;
+  }
+  return highest - 5;
+}
+
+// Whether each side has room for its two lines at the chosen size. The top ones grow upwards first,
+// as far as the 12 (prv_top_upper_limit), then down; the text rows downwards first, as far as the
+// date or the 6 (prv_bottom_lower_limit), then up. Either may come as
+// far as the hands' centre, and no further (with 2px to spare). Past that, a side is down to its
+// first line. Worked out on each full redraw, after prv_update_make_way (whose moves count).
+static void prv_update_comp_layout(void) {
+  int e = prv_row_em(), half = prv_row_half_step(e), cap = e * TEXT_ROW_CAP_PCT / 100;
+  int centre = layer_get_bounds(s_bg_layer).size.h / 2, hub = config.HourCentreOuterRadius + 2;
+  int band_top = prv_top_band_top() + s_top_shift, band_bottom = prv_top_band_bottom() + s_top_shift;
+  s_top_upper = prv_top_upper_limit();
+  int up_room = band_top - s_top_upper;
+  up_room = up_room > 0 ? up_room : 0;
+  int down_room = centre - hub - band_bottom;
+  int row_top = config.seconds_circle_centre_y - half - cap / 2 - s_bottom_shift, row_h = 2 * half + cap;
+  int row_highest = centre + config.HourCentreOuterRadius + 5;   // (5px, as above the date or the 6)
+  int bottom_room = row_top - row_highest;
+  s_bottom_lower = prv_bottom_lower_limit();
+  int bottom_down_room = s_bottom_lower - (row_top + row_h);
+  bottom_down_room = bottom_down_room > 0 ? bottom_down_room : 0;
+  int extra = (band_bottom - band_top) * (settings.TopCompSize - 100) / 100;
+  s_top_one_line = settings.TopCompSize > 100 && extra > up_room + down_room;
+  s_top_up = s_top_one_line ? 0 : (extra < up_room ? extra : up_room);
+  int bottom_extra = row_h * (settings.BottomCompSize - 100) / 100;
+  s_bottom_one_line = settings.BottomCompSize > 100 && bottom_extra > bottom_down_room + bottom_room;
+  // (split so the gaps above, to the hands' centre, and below, to the date or the 6, even out: the
+  // bigger gap is used first, then both alike)
+  int down = (bottom_down_room - bottom_room + bottom_extra) / 2;
+  down = down < bottom_extra ? down : bottom_extra;
+  down = down < bottom_down_room ? down : bottom_down_room;
+  s_bottom_down = (s_bottom_one_line || down < 0) ? 0 : down;
+  // The one line: centred between the hands' centre and the date (or the 6), and no bigger than
+  // the space between them
+  s_bottom_one_max_em = (s_bottom_lower - row_highest) * 100 / TEXT_ROW_CAP_PCT;
+  int b_em = e * settings.BottomCompSize / 100;
+  b_em = b_em < s_bottom_one_max_em ? b_em : s_bottom_one_max_em;
+  int b_half = b_em * TEXT_ROW_CAP_PCT / 200;
+  s_bottom_one_y = (row_highest + s_bottom_lower) / 2;   // even gaps to the hands' centre and the date
+  if (s_bottom_one_y - b_half < row_highest) { s_bottom_one_y = row_highest + b_half; }
+  if (s_bottom_one_y + b_half > s_bottom_lower) { s_bottom_one_y = s_bottom_lower - b_half; }
+  // The one line: centred where the two were, moved up if it would reach the hands' centre (with
+  // the battery line and its gap under it while that's on), and no bigger than the space allows
+  int lowest = centre - hub;
+  if (settings.EnableBatteryLine) {
+    lowest -= config.BatteryLineYOffset - prv_top_mid(0) - prv_top_em(0) * TEXT_ROW_CAP_PCT / 200 + 2;
+  }
+  int one_em = prv_top_text_em(prv_one_line_top_slot()) * settings.TopCompSize / 100;
+  s_top_one_max_em = (lowest - s_top_upper) * 100 / TEXT_ROW_CAP_PCT;
+  one_em = one_em < s_top_one_max_em ? one_em : s_top_one_max_em;
+  int half_cap = one_em * TEXT_ROW_CAP_PCT / 200;
+  s_top_one_y = (band_top + band_bottom) / 2;
+  if (s_top_one_y + half_cap > lowest) { s_top_one_y = lowest - half_cap; }
+  if (s_top_one_y - half_cap < s_top_upper) { s_top_one_y = s_top_upper + half_cap; }
+  #ifdef HAS_BIG_ICON_SWAP
+  bool rows = prv_text_rows_on();
+  int top_em = s_top_one_line ? prv_top_em(0) : prv_top_em(1);
+  prv_load_big_icons((settings.TopCompSize > 100 && top_em * settings.TopCompSize / 100 >= BIG_ICON_EM) ||
+                     (rows && e * settings.BottomCompSize / 100 >= BIG_ICON_EM));
+  #endif
+}
+#endif
+
+// How far down the rain and warning icons (beside the second top line) move: with the top lines'
+// making way, and with the second line as it's made bigger (they stay put once it's down to one)
+static int prv_alert_icon_shift(void) {
+  #ifdef HAS_COMPLICATIONS
+  if (TOP_SCALED() && !s_top_one_line) {
+    return prv_top_scaled_y(prv_top_mid(1)) - prv_top_mid(1);
+  }
+  #endif
+  return s_top_shift;
+}
+
 // The sub-dial's size (SubDialSize): it grows downwards, its top staying where it is, and its hands
 // with it; no further than leaves the date clear (or, without the date, inside the minute marks
 // round the edge). Worked out on each full redraw, before the layers that draw it.
@@ -3612,7 +3885,7 @@ static void prv_draw_slot_aplite(GContext *ctx, const char *full_text, const cha
   char text[32];
   snprintf(text, sizeof text, "%s", full_text);
   int icon_px = 0, icon_top_pct = 0;
-  GFont icon_font = icon ? prv_slot_icon_font(icon, &icon_px, &icon_top_pct) : NULL;
+  GFont icon_font = icon ? prv_slot_icon_font(icon, 16, &icon_px, &icon_top_pct) : NULL;
   GSize icon_size = icon ? graphics_text_layout_get_content_size(icon, icon_font, GRect(0, 0, 60, 40),
                                                                  GTextOverflowModeFill, GTextAlignmentLeft) : GSize(0, 0);
   int gap = icon ? 2 : 0;
@@ -3823,13 +4096,32 @@ static void prv_draw_slot(GContext *ctx, FContext *fctx, const char *full_text, 
   char text[32];
   snprintf(text, sizeof text, "%s", full_text);
   fctx_set_fill_color(fctx, colour);
+  #ifdef HAS_COMPLICATIONS
+  // made bigger but too wide: smaller (no smaller than usual) before it's cut short. Text widths
+  // go with the em, so one step does it (the icon keeps its size, unless it drops to the small one)
+  if (s_fit_min_em && max_w > 0 && em > s_fit_min_em) {
+    fctx_set_text_em_height(fctx, FCTX_Font, em);
+    int w = FIXED_TO_INT(fctx_string_width(fctx, text, FCTX_Font));
+    int room = max_w;
+    if (icon) {
+      int px, pct;
+      GFont f = prv_slot_icon_font(icon, em, &px, &pct);
+      room -= graphics_text_layout_get_content_size(icon, f, GRect(0, 0, 60, 40), GTextOverflowModeFill,
+                                                    GTextAlignmentLeft).w + em / 6;
+    }
+    if (w > room) {
+      int fit = room > 0 ? em * room / w : 0;
+      em = fit > s_fit_min_em ? fit : s_fit_min_em;
+    }
+  }
+  #endif
   fctx_set_text_em_height(fctx, FCTX_Font, em);
   GSize icon_size = GSize(0, 0);
   int icon_px = 0, icon_top_pct = 0;
   GFont icon_font = NULL;
   int gap = 0;
   if (icon) {
-    icon_font = prv_slot_icon_font(icon, &icon_px, &icon_top_pct);
+    icon_font = prv_slot_icon_font(icon, em, &icon_px, &icon_top_pct);
     icon_size = graphics_text_layout_get_content_size(icon, icon_font, GRect(0, 0, 60, 40),
                                                       GTextOverflowModeFill, GTextAlignmentLeft);
     gap = em / 6;
@@ -3886,23 +4178,33 @@ static void prv_draw_line(GContext *ctx, FContext *fctx, int slot, int x, int y,
   else if (sep == ' ') { snprintf(joiner, sizeof joiner, " "); }
   else { snprintf(joiner, sizeof joiner, "%c ", sep); }
   fctx_set_fill_color(fctx, colour);
-  fctx_set_text_em_height(fctx, FCTX_Font, em);
-  int join_w = FIXED_TO_INT(fctx_string_width(fctx, joiner, FCTX_Font));
-  int gap = em / 6;
+  int join_w, gap, total;
   GFont icon_fonts[3];
   int icon_w[3], icon_h[3], icon_px[3], icon_top_pct[3], text_w[3];
-  int total = join_w * (count - 1);
-  for (int k = 0; k < count; k++) {
-    icon_w[k] = icon_h[k] = 0;
-    if (icons[k]) {
-      icon_fonts[k] = prv_slot_icon_font(icons[k], &icon_px[k], &icon_top_pct[k]);
-      GSize size = graphics_text_layout_get_content_size(icons[k], icon_fonts[k], GRect(0, 0, 60, 40),
-                                                         GTextOverflowModeFill, GTextAlignmentLeft);
-      icon_w[k] = size.w + gap;
-      icon_h[k] = size.h;
+  for (;;) {
+    fctx_set_text_em_height(fctx, FCTX_Font, em);
+    join_w = FIXED_TO_INT(fctx_string_width(fctx, joiner, FCTX_Font));
+    gap = em / 6;
+    total = join_w * (count - 1);
+    int icons_w = 0;
+    for (int k = 0; k < count; k++) {
+      icon_w[k] = icon_h[k] = 0;
+      if (icons[k]) {
+        icon_fonts[k] = prv_slot_icon_font(icons[k], em, &icon_px[k], &icon_top_pct[k]);
+        GSize size = graphics_text_layout_get_content_size(icons[k], icon_fonts[k], GRect(0, 0, 60, 40),
+                                                           GTextOverflowModeFill, GTextAlignmentLeft);
+        icon_w[k] = size.w + gap;
+        icon_h[k] = size.h;
+        icons_w += size.w;
+      }
+      text_w[k] = FIXED_TO_INT(fctx_string_width(fctx, texts[k], FCTX_Font));
+      total += icon_w[k] + text_w[k];
     }
-    text_w[k] = FIXED_TO_INT(fctx_string_width(fctx, texts[k], FCTX_Font));
-    total += icon_w[k] + text_w[k];
+    // made bigger but too wide: smaller (no smaller than usual) before it's cut short, as prv_draw_slot
+    if (!s_fit_min_em || max_w <= 0 || total <= max_w || em <= s_fit_min_em || total <= icons_w) { break; }
+    int fit = em * (max_w - icons_w) / (total - icons_w);
+    fit = fit < em ? fit : em - 1;
+    em = fit > s_fit_min_em ? fit : s_fit_min_em;
   }
   // too wide: cut the last item short, then drop it if nothing's left of it
   while (max_w > 0 && total > max_w && count > 1) {
@@ -4044,13 +4346,20 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
   // would be, three quarters of the date's size, in the date's colour. Hidden while Quick View
   // squeezes a rectangular face, as the sub-dial is.
   if (prv_text_rows_on() && grect_equal(&full_bounds, &bounds)) {
-    int row_em = config.font_size_date * TEXT_ROW_EM_PCT / 100;
-    int half_step = row_em * TEXT_ROW_CAP_PCT / 100 * (100 + TEXT_ROW_GAP_PCT) / 200;
+    // (BottomCompSize: bigger, and past what two leave room for, only the first, centred)
     GColor row_colour = PBL_IF_BW_ELSE(settings.BWBottomColor, settings.BottomColor);
     for (int i = 0; i < 2; i++) {
-      prv_draw_line(ctx, &fctx, SLOT_ROW1 + i, config.seconds_circle_centre_x,
-                    config.seconds_circle_centre_y + (i ? half_step : -half_step) - s_bottom_shift, row_em, row_colour,
+      int row = i;
+      if (s_bottom_one_line) {
+        if (i) { break; }
+        row = prv_one_line_row();
+      }
+      int row_y, row_em;
+      prv_row_place(row, &row_y, &row_em);
+      s_fit_min_em = prv_row_em();
+      prv_draw_line(ctx, &fctx, SLOT_ROW1 + row, config.seconds_circle_centre_x, row_y, row_em, row_colour,
                     bounds.size.w - 8);
+      s_fit_min_em = 0;
     }
   }
 
@@ -4061,16 +4370,28 @@ static void update_logo_date_battery_fctx_layer (Layer *layer, GContext *ctx) {
     uint8_t kinds[2] = { settings.TopSlot1, settings.TopSlot2 };
     GColor top_colour = PBL_IF_BW_ELSE(settings.BWBatteryWeatherColor, settings.BatteryWeatherColor);
     for (int i = 0; i < 2; i++) {
-      // the battery value and current weather in the first slot, and the forecast in the second,
-      // are drawn as they always were (battery layer / weather layer) while alone; anything else here
+      // (the battery value, current weather and forecast are drawn here too, as any other)
       if (prv_top_slot_is_classic(i, kinds[i])) {
         continue;
       }
-      int em = i ? config.font_size_battery + 2 : config.font_size_battery;
-      int top = i ? config.BatteryYOffset + config.yOffsetFctx + config.battery_pos_z + config.forecast_offset
-                  : config.BatteryYOffset + config.yOffsetFctx + (settings.EnableBatteryLine ? config.battery_pos_z : config.battery_pos_y);
-      prv_draw_line(ctx, &fctx, SLOT_TOP1 + i, bounds.size.w / 2 + i, top + s_top_shift + em * TOP_SLOT_CAP_MIDDLE_PCT / 100, em, top_colour,
-                    i ? prv_top2_max_width(bounds) : bounds.size.w - 8);
+      // TopCompSize: bigger, and past what two leave room for, only the first, centred. The second
+      // line (between the rain and warning icons' places), and the one line while either icon shows,
+      // are kept between them: smaller to fit if they must (to 2/3 of the usual size)
+      int slot = i, y, em;
+      int max_w = i ? prv_top2_max_width(bounds) : bounds.size.w - 8;
+      s_fit_min_em = i ? prv_top_text_em(i) * 2 / 3 : prv_top_text_em(i);
+      if (s_top_one_line) {
+        if (i) { break; }
+        slot = prv_one_line_top_slot();
+        s_fit_min_em = prv_top_text_em(slot);
+        if (settings.ShowAlert && (settings.RainSoon || settings.WBGTLevel > 0)) {
+          max_w = prv_top2_max_width(bounds);
+          s_fit_min_em = s_fit_min_em * 2 / 3;
+        }
+      }
+      prv_top_line_place(slot, &y, &em);
+      prv_draw_line(ctx, &fctx, SLOT_TOP1 + slot, bounds.size.w / 2 + slot, y, em, top_colour, max_w);
+      s_fit_min_em = 0;
     }
   }
 
@@ -4370,7 +4691,22 @@ static void layer_update_proc_battery_line(Layer *layer, GContext *ctx) {
         int width_rect = (s_battery_level * config.battery_line) / 100 * bounds.size.h/full_bounds.size.h;
         int rect_x_pos = (bounds.size.w/2) - (width_rect/2);
 
-        GRect BatteryLineRect = GRect(rect_x_pos,config.BatteryLineYOffset * bounds.size.h/full_bounds.size.h + s_top_shift,width_rect, 2);
+        int line_y = config.BatteryLineYOffset * bounds.size.h/full_bounds.size.h + s_top_shift;
+        #ifdef HAS_COMPLICATIONS
+        if (TOP_SCALED() && grect_equal(&full_bounds, &bounds)) {
+          // with the top lines made bigger: between them as before, or under the one line, as far
+          // below its capitals as it was below the first line's
+          if (s_top_one_line) {
+            int y, em;
+            prv_top_line_place(prv_one_line_top_slot(), &y, &em);
+            line_y = y + em * TEXT_ROW_CAP_PCT / 200 +
+                     (config.BatteryLineYOffset - prv_top_mid(0) - prv_top_em(0) * TEXT_ROW_CAP_PCT / 200);
+          } else {
+            line_y = prv_top_scaled_y(config.BatteryLineYOffset);
+          }
+        }
+        #endif
+        GRect BatteryLineRect = GRect(rect_x_pos,line_y,width_rect, 2);
         graphics_context_set_antialiased(ctx, true);
         graphics_context_set_fill_color(ctx, PBL_IF_BW_ELSE(settings.BWMinHandBatLineColor, settings.BatteryLineColor));
         graphics_fill_rect(ctx,BatteryLineRect, 1, GCornersBottom);
@@ -4574,14 +4910,14 @@ static void weather_update_proc(Layer *layer, GContext *ctx) {
     if (settings.RainSoon && settings.ShowAlert) {
 
       GRect RainIconRect = config.RainIconRect[0];
-      RainIconRect.origin.y += s_top_shift;
+      RainIconRect.origin.y += prv_alert_icon_shift();
       graphics_draw_text(ctx, safe_rain_amount(settings.RainAmount), FontWeatherIcons, RainIconRect, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
       
     }
 
     #ifdef BACKLIGHTON
     GRect WarningIconRect = config.WarningIconRect[0];
-    WarningIconRect.origin.y += s_top_shift;
+    WarningIconRect.origin.y += prv_alert_icon_shift();
     graphics_context_set_text_color(ctx, PBL_IF_BW_ELSE(settings.BWBatteryWeatherColor, settings.BatteryWeatherColor));
     graphics_draw_text(ctx, "\U0000F0ED", FontWeatherIcons, WarningIconRect, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     #else
@@ -4595,7 +4931,7 @@ static void weather_update_proc(Layer *layer, GContext *ctx) {
       }
 
       GRect WarningIconRect = config.WarningIconRect[0];
-      WarningIconRect.origin.y += s_top_shift;
+      WarningIconRect.origin.y += prv_alert_icon_shift();
       graphics_context_set_text_color(ctx, PBL_IF_BW_ELSE(settings.BWBatteryWeatherColor, settings.BatteryWeatherColor));
       graphics_draw_text(ctx, warnGlyph, FontWeatherIcons, WarningIconRect, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     }
@@ -5020,6 +5356,9 @@ static void bg_update_proc(Layer *layer, GContext *ctx) {
   s_face_cache_valid = false;
   #endif
   prv_update_make_way();   // the layers drawn after this one use these
+  #ifdef HAS_COMPLICATIONS
+  prv_update_comp_layout();
+  #endif
   prv_update_subdial_size();
 
   #ifdef PBL_RECT
@@ -5304,6 +5643,9 @@ static void prv_window_unload(Window *window) {
   fonts_unload_custom_font(FontBTQTIcons);
   #ifdef HAS_COMPLICATIONS
   fonts_unload_custom_font(FontPhoneIcon);
+  #endif
+  #ifdef HAS_BIG_ICON_SWAP
+  prv_load_big_icons(false);
   #endif
   #ifdef HAS_WEATHER
   fonts_unload_custom_font(FontWeatherIcons);

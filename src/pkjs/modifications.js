@@ -687,7 +687,7 @@ module.exports = function(minified) {
         // Any sub-dial: its size
         { when: [1, 2, 3, 4, 5, 6, 7, 8], keys: ["SubDialSize"] },
         // Sub-dial off: the text rows take its place
-        { when: [0],       ids: ["TEXT_ROWS_HEADING"], keys: ["TextRow1", "TextRow2"] }
+        { when: [0],       ids: ["TEXT_ROWS_HEADING"], keys: ["TextRow1", "TextRow2", "BottomCompSize"] }
     ];
 
     // The four complication slots, and each one's own settings. The text rows only show while the
@@ -1369,6 +1369,8 @@ module.exports = function(minified) {
             innerTickSize: getIntVal("InnerTickSize", 100),
             subDialSize: getIntVal("SubDialSize", 100),
             dateSize: getIntVal("DateSize", 100),
+            topCompSize: getIntVal("TopCompSize", 100),
+            bottomCompSize: getIntVal("BottomCompSize", 100),
             enableDate: getBoolVal("EnableDate", true),
             dateFormat: getVal("DateFormat", "0"),
             dateLanguage: getVal("DateLanguage", "auto"),
@@ -2188,18 +2190,27 @@ module.exports = function(minified) {
             var rightRoom = g.WarningIconRect[0] - centre - 3;
             return 2 * Math.min(leftRoom, rightRoom);
         };
+        // made bigger (nomos.c's s_fit_min_em): the smallest it may shrink to, to fit, before it's cut short
+        var fitMinEm = 0;
         var drawSlot = function(row, x, y, em, colour, maxW) {
             var align = 'center';
-            ctx.save();
-            ctx.font = em + "px " + PREVIEW_TEXT_FAMILY;
-            var iconRoom = 0;
-            if (row[1]) {
+            var iconRoomAt = function(e) {
+                if (!row[1]) return 0;
                 var sunOrPhone = row[1] === "\uF051" || row[1] === "\uF052" || row[1] === "$";
-                var px0 = sunOrPhone ? (g.weather_icon_size >= 20 ? 16 : 12) : g.weather_icon_size;
+                var big0 = g.weather_icon_size >= 20 || e >= 20;   // nomos.c's BIG_ICON_EM
+                var px0 = sunOrPhone ? (big0 ? 16 : 12) : (big0 ? 20 : g.weather_icon_size);
                 var c2 = document.createElement('canvas').getContext('2d');
                 c2.font = px0 + "px '" + (row[1] === "$" ? PREVIEW_FONT_ICONS : PREVIEW_FONT_WEATHER) + "', sans-serif";
-                iconRoom = Math.ceil(c2.measureText(row[1]).width) + idiv(em, 6);
+                return Math.ceil(c2.measureText(row[1]).width) + idiv(e, 6);
+            };
+            ctx.save();
+            if (fitMinEm && maxW > 0 && em > fitMinEm) {
+                ctx.font = em + "px " + PREVIEW_TEXT_FAMILY;
+                var fw = Math.round(ctx.measureText(row[0]).width), froom = maxW - iconRoomAt(em);
+                if (fw > froom) em = Math.max(fitMinEm, froom > 0 ? idiv(em * froom, fw) : 0);
             }
+            ctx.font = em + "px " + PREVIEW_TEXT_FAMILY;
+            var iconRoom = iconRoomAt(em);
             row = [cutToWidth(row[0], maxW ? maxW - iconRoom : 0, function(t) { return Math.round(ctx.measureText(t).width); }), row[1]];
             ctx.restore();
             if (row[1]) {
@@ -2207,12 +2218,13 @@ module.exports = function(minified) {
                 // screens (FONT_SUNICONS_* / FONT_PHONEICON_*); the weather icon as at the top
                 var isSun = row[1] === "\uF051" || row[1] === "\uF052";
                 var isPhone = row[1] === "$";
-                var big = g.weather_icon_size >= 20;
-                var iconPx = (isSun || isPhone) ? (big ? 16 : 12) : g.weather_icon_size;
+                // (the bigger ones too once the text is as big as emery's top line: BIG_ICON_EM)
+                var big = g.weather_icon_size >= 20 || em >= 20;
+                var iconPx = (isSun || isPhone) ? (big ? 16 : 12) : (big ? 20 : g.weather_icon_size);
                 var iconFamily = isPhone ? PREVIEW_FONT_ICONS : PREVIEW_FONT_WEATHER;
                 // box top this % of its size above the capitals' middle (nomos.c's
                 // TEXT_ROW_ICON_TOP_PCT / PHONE_ICON_TOP_PCT), then the font's ascent down to the baseline
-                var iconTopPct = isPhone ? 54 : 69;
+                var iconTopPct = isPhone ? 54 : isSun ? 69 : 85;   // (WEATHER_ICON_TOP_PCT: the weather's a little higher)
                 var iconAscent = isPhone ? PREVIEW_DRIPICONS_ASCENT : PREVIEW_WEATHER_ASCENT;
                 ctx.save();
                 ctx.font = iconPx + "px '" + iconFamily + "', sans-serif";
@@ -2243,12 +2255,12 @@ module.exports = function(minified) {
             var sep = m.slotSeps[slot];
             var joiner = (sep === "|" || sep === "/") ? " " + sep + " " : (sep === "space" ? " " : sep + " ");
             var gap = idiv(em, 6);
-            var big = g.weather_icon_size >= 20;
+            var big = g.weather_icon_size >= 20 || em >= 20;
             var iconOf = function(glyph) {
                 var isSun = glyph === "\uF051" || glyph === "\uF052", isPhone = glyph === "$";
-                return { px: (isSun || isPhone) ? (big ? 16 : 12) : g.weather_icon_size,
+                return { px: (isSun || isPhone) ? (big ? 16 : 12) : (big ? 20 : g.weather_icon_size),
                          family: isPhone ? PREVIEW_FONT_ICONS : PREVIEW_FONT_WEATHER,
-                         topPct: isPhone ? 54 : 69,
+                         topPct: isPhone ? 54 : isSun ? 69 : 85,   // (nomos.c's WEATHER_ICON_TOP_PCT)
                          ascent: isPhone ? PREVIEW_DRIPICONS_ASCENT : PREVIEW_WEATHER_ASCENT };
             };
             ctx.save();
@@ -2267,6 +2279,15 @@ module.exports = function(minified) {
             var total = function() {
                 return segs.reduce(function(a, s) { return a + s.iconW + s.w; }, 0) + joinW * (segs.length - 1);
             };
+            if (fitMinEm && maxW > 0 && total() > maxW && em > fitMinEm) {
+                var iconsW = segs.reduce(function(a, s) { return a + (s.icon ? s.iconW - gap : 0); }, 0);
+                if (total() > iconsW) {
+                    var fit = Math.min(idiv(em * (maxW - iconsW), total() - iconsW), em - 1);
+                    ctx.restore();
+                    drawLine(slot, x, y, Math.max(fit, fitMinEm), colour, maxW);
+                    return;
+                }
+            }
             while (maxW > 0 && segs.length > 1 && total() > maxW) {
                 var last = segs[segs.length - 1];
                 var chars = Array.from(last.text);
@@ -2298,18 +2319,134 @@ module.exports = function(minified) {
         // the capitals' middle below fctx's "top" anchor: 45% of the em (nomos.c's TOP_SLOT_CAP_MIDDLE_PCT)
         var capMiddleBelowTop = function(em) { return idiv(em * 45, 100); };
 
+        // ---- The complications' size (nomos.c: prv_update_comp_layout and friends) ----
+        // (g has already made way, which moves everything here alike)
+        var topPct = m.aplite ? 100 : m.topCompSize, bottomPct = m.aplite ? 100 : m.bottomCompSize;
+        // both top lines at the text rows' size, whatever they show (nomos.c's prv_top_em); their
+        // capitals' middles where the battery value's and forecast's always were
+        var topEm = function(i) { return idiv(g.font_size_date * 75, 100); };
+        var topMid = function(i) {
+            var t = i ? g.BatteryYOffset + g.yOffsetFctx + g.battery_pos_z + g.forecast_offset
+                      : g.BatteryYOffset + g.yOffsetFctx + (m.enableBatteryLine ? g.battery_pos_z : g.battery_pos_y);
+            return t + capMiddleBelowTop(i ? g.font_size_battery + 2 : g.font_size_battery);
+        };
+        // (the first line's text: the current weather's alone is a little bigger)
+        var topBandTop = topMid(0) - idiv(topEm(0) * 80, 200);
+        var topBandBottom = topMid(1) + idiv(topEm(1) * 80, 200);
+        // (upwards first, as far as there's room under the 12: topUp; then down)
+        var topScaledY = function(y) { return topBandTop + idiv((y - topBandTop) * topPct, 100) - topUp; };
+        var rowEm = idiv(g.font_size_date * 75, 100);
+        var halfStep = idiv(idiv(rowEm * 80, 100) * 145, 200);
+        var rowCap = idiv(rowEm * 80, 100);
+        var rowsOn = !m.aplite && m.subdial === 0 && (m.slots[2] || m.slots[3]);
+        var topOneLine = false, bottomOneLine = false, topOneMaxEm = 0, topUp = 0, topOneY = 0;
+        var bottomDown = 0, bottomOneY = 0, bottomOneMaxEm = 0;
+        if (!m.aplite) {
+            // as they grow, as far as the hands' centre and no further (with 2px to spare); the top
+            // ones upwards first, as far as the 12 (nomos.c's prv_top_upper_limit)
+            var hubTop = idiv(h, 2) - g.HourCentreOuterRadius - 2, hubBottom = idiv(h, 2) + g.HourCentreOuterRadius + 2;
+            var upper = 0;
+            if (!m.hourTicksOnly) {
+                var nBase = m.roman ? g.font_size_digits - g.romanadjust : g.font_size_digits;
+                var nEm = idiv(nBase * m.digitSize, 100);
+                var nRadius = idiv(w, 2) - g.digit_inset - (m.roman ? idiv(g.romanadjust, 2) : 0) - idiv((nEm - nBase) * 3, 8);
+                upper = idiv(h, 2) - nRadius + idiv(nEm * 3, 8);
+            } else if (m.showMajorTick) {
+                var te = scaleInner(innerTickEndsUsual(-90));
+                upper = Math.round(Math.max(te[0].y, te[1].y));
+            }
+            if (m.showBtqtIcons) upper = Math.max(upper, g.BTIconRect[1] + 18);
+            upper += 5;
+            var upRoom = Math.max(0, topBandTop - upper);
+            var downRoom = hubTop - topBandBottom;
+            hubBottom = idiv(h, 2) + g.HourCentreOuterRadius + 5;   // (the text rows: 5px, as above the date)
+            var bottomRoom = (g.seconds_circle_centre_y - halfStep - idiv(rowCap, 2)) - hubBottom;
+            var topExtra = idiv((topBandBottom - topBandTop) * (topPct - 100), 100);
+            topOneLine = topPct > 100 && topExtra > upRoom + downRoom;
+            topUp = topOneLine ? 0 : Math.min(topExtra, upRoom);
+            // the text rows: downwards first, as far as the date or the 6 (nomos.c's prv_bottom_lower_limit)
+            var lower;
+            if (m.enableDate) {
+                lower = h - g.DateBottomYPosition + g.yOffset + g.yOffsetFctx + g.yWeekdayDateOffset
+                        + idiv(idiv(g.font_size_date * m.dateSize, 100) * 5, 100) + dateDrop;
+            } else if (!m.hourTicksOnly) {
+                var sBase = m.roman ? g.font_size_digits - g.romanadjust : g.font_size_digits;
+                var sEm = idiv(sBase * m.digitSize, 100);
+                var sRadius = idiv(w, 2) - g.digit_inset - (m.roman ? idiv(g.romanadjust, 2) : 0) - idiv((sEm - sBase) * 3, 8);
+                lower = idiv(h, 2) + sRadius - idiv(sEm * 3, 8);
+            } else if (m.showMajorTick) {
+                var be = scaleInner(innerTickEndsUsual(90));
+                lower = Math.round(Math.min(be[0].y, be[1].y));
+            } else {
+                lower = h - g.outertickinset - 1;
+            }
+            lower -= 5;
+            var rowTop = g.seconds_circle_centre_y - halfStep - idiv(rowCap, 2), rowH = 2 * halfStep + rowCap;
+            var downRoomB = Math.max(0, lower - (rowTop + rowH));
+            var bottomExtra = idiv(rowH * (bottomPct - 100), 100);
+            bottomOneLine = bottomPct > 100 && bottomExtra > downRoomB + bottomRoom;
+            // (split so the gaps above and below even out: nomos.c)
+            bottomDown = bottomOneLine ? 0 : Math.max(0, Math.min(idiv(downRoomB - bottomRoom + bottomExtra, 2), bottomExtra, downRoomB));
+            bottomOneMaxEm = idiv((lower - hubBottom) * 100, 80);
+            var bEm = Math.min(idiv(rowEm * bottomPct, 100), bottomOneMaxEm), bHalf = idiv(bEm * 80, 200);
+            bottomOneY = idiv(hubBottom + lower, 2);   // even gaps to the hands' centre and the date
+            if (bottomOneY - bHalf < hubBottom) bottomOneY = hubBottom + bHalf;
+            if (bottomOneY + bHalf > lower) bottomOneY = lower - bHalf;
+            // the one line: centred where the two were, moved up if it would reach the hands' centre
+            // (with the battery line under it), no bigger than the space between the 12 and there
+            var lowest = hubTop;
+            if (m.enableBatteryLine) lowest -= g.BatteryLineYOffset - topMid(0) - idiv(topEm(0) * 80, 200) + 2;
+            topOneMaxEm = idiv((lowest - upper) * 100, 80);
+            var oneSlot0 = (!m.slots[0] && m.slots[1]) ? 1 : 0;
+            var oneEm = topEm(oneSlot0);
+            oneEm = Math.min(idiv(oneEm * topPct, 100), topOneMaxEm);
+            var oneHalf = idiv(oneEm * 80, 200);
+            topOneY = idiv(topBandTop + topBandBottom, 2);
+            if (topOneY + oneHalf > lowest) topOneY = lowest - oneHalf;
+            if (topOneY - oneHalf < upper) topOneY = upper + oneHalf;
+        }
+        // (nomos.c's prv_top_text_em: the current weather alone in the first slot is a little bigger)
+        var topTextEm = function(i) {
+            return topEm(i);
+        };
+        var topPlace = function(i) {
+            var em = idiv(topTextEm(i) * topPct, 100);
+            if (topOneLine && em > topOneMaxEm) em = Math.max(topOneMaxEm, topTextEm(i));
+            return { y: topOneLine ? topOneY : topScaledY(topMid(i)), em: em };
+        };
+        var rowPlace = function(i) {
+            var centre = g.seconds_circle_centre_y, em = idiv(rowEm * bottomPct, 100);
+            if (bottomOneLine) return { y: bottomOneY, em: em > bottomOneMaxEm ? Math.max(bottomOneMaxEm, rowEm) : em };
+            var bottom = centre + halfStep + idiv(rowCap, 2);
+            return { y: bottom + bottomDown - idiv((bottom - (centre + (i ? halfStep : -halfStep))) * bottomPct, 100), em: em };
+        };
+        // rain and warning icons beside the second top line follow it as it grows
+        if (!m.aplite && topPct !== 100 && !topOneLine) {
+            var alertDy = topScaledY(topMid(1)) - topMid(1);
+            g = Object.assign({}, g);
+            ["RainIconRect", "WarningIconRect"].forEach(function(key) {
+                g[key] = [g[key][0], g[key][1] + alertDy, g[key][2], g[key][3]];
+            });
+        }
+
         // The text rows (slots 2 and 3) in the sub-dial's place, while it's off
         if (m.subdial === 0) {
-            var rowEm = idiv(g.font_size_date * 75, 100);
-            var halfStep = idiv(idiv(rowEm * 80, 100) * 145, 200);
             for (var r = 0; r < 2; r++) {
-                var row = slotText(m.slots[2 + r], 2 + r);
+                var rr = r;
+                if (bottomOneLine) {
+                    if (r) break;
+                    rr = (!m.slots[2] && m.slots[3]) ? 1 : 0;
+                }
+                var row = slotText(m.slots[2 + rr], 2 + rr);
                 if (!row) continue;
                 if (m.aplite) {
                     boxText(row[0], idiv(w, 2), g.seconds_circle_centre_y + (r ? 9 : -9) - 10, 16, c.bottom);
                     continue;
                 }
-                drawLine(2 + r, g.seconds_circle_centre_x, g.seconds_circle_centre_y + (r ? halfStep : -halfStep), rowEm, c.bottom, w - 8);
+                var rp = rowPlace(rr);
+                fitMinEm = rowEm;
+                drawLine(2 + rr, g.seconds_circle_centre_x, rp.y, rp.em, c.bottom, w - 8);
+                fitMinEm = 0;
             }
         }
 
@@ -2319,7 +2456,9 @@ module.exports = function(minified) {
         var top1 = m.slots[0], top2 = m.slots[1];
         // (battery, current weather and the forecast are drawn in their old places only while alone)
         var alone1 = !(m.slotItems[0] || [])[0], alone2 = !(m.slotItems[1] || [])[0];
-        var classic1 = alone1 && (top1 === 3 || top1 === 13), classic2 = alone2 && top2 === 14;
+        // (aplite only: the others draw them as any other complication, at the same size)
+        var classic1 = m.aplite && alone1 && (top1 === 3 || top1 === 13);
+        var classic2 = m.aplite && alone2 && top2 === 14;
         if (top1 === 3 && classic1) {
             if (m.aplite) {
                 boxText(String(batteryLevel), idiv(w, 2), g.BatteryYOffset + (m.enableBatteryLine ? 0 : 4), 16, c.info);
@@ -2347,12 +2486,22 @@ module.exports = function(minified) {
             if (topRow1 && m.aplite) {
                 boxText(topRow1[0], idiv(w, 2), g.BatteryYOffset + (m.enableBatteryLine ? 0 : 4), 16, c.info);
             } else if (!m.aplite) {
-                drawLine(0, cx, topY1 + capMiddleBelowTop(g.font_size_battery), g.font_size_battery, c.info, w - 8);
+                var oneSlot = (!top1 && top2) ? 1 : 0;
+                var tp = topPlace(topOneLine ? oneSlot : 0);
+                var oneW = w - 8;
+                fitMinEm = topTextEm(topOneLine ? oneSlot : 0);
+                if (topOneLine && m.useWeather && m.showAlert) {
+                    // kept between the rain and warning icons, smaller to fit if it must (to 2/3)
+                    oneW = top2MaxWidth();
+                    fitMinEm = idiv(fitMinEm * 2, 3);
+                }
+                drawLine(topOneLine ? oneSlot : 0, cx + (topOneLine ? oneSlot : 0), tp.y, tp.em, c.info, oneW);
+                fitMinEm = 0;
             }
         }
         // Top slot 2 (where the forecast was, between the alert icons): the forecast as it always
         // was; anything else centred there at the forecast's size
-        if (!classic2) {
+        if (!classic2 && !topOneLine) {
             var topRow2 = slotText(top2, 1);
             if (topRow2 && m.aplite) {
                 ctx.save();
@@ -2361,9 +2510,10 @@ module.exports = function(minified) {
                 ctx.restore();
                 boxText(cut2, cx + 1, g.BatteryYOffset + g.aplite_fore_dy, 16, c.info);
             } else if (!m.aplite) {
-                var foreEm = g.font_size_battery + 2;
-                drawLine(1, cx + 1, g.BatteryYOffset + g.yOffsetFctx + g.battery_pos_z + g.forecast_offset + capMiddleBelowTop(foreEm),
-                         foreEm, c.info, top2MaxWidth());
+                var tp2 = topPlace(1);
+                fitMinEm = idiv(topTextEm(1) * 2, 3);   // (between the alert icons' places)
+                drawLine(1, cx + 1, tp2.y, tp2.em, c.info, top2MaxWidth());
+                fitMinEm = 0;
             }
         }
 
@@ -2423,7 +2573,17 @@ module.exports = function(minified) {
         if (m.enableBatteryLine) {
             var meterW = idiv(batteryLevel * g.battery_line, 100);
             ctx.fillStyle = bw ? c.hands : c.batteryLine;
-            ctx.fillRect(cx - idiv(meterW, 2) - 0.5, g.BatteryLineYOffset - 0.5, meterW, 2);
+            var meterY = g.BatteryLineYOffset;
+            if (!m.aplite && topPct !== 100) {
+                // between the bigger lines, or under the one line as far as it was under the first
+                if (topOneLine) {
+                    var tp1 = topPlace((!m.slots[0] && m.slots[1]) ? 1 : 0);
+                    meterY = tp1.y + idiv(tp1.em * 80, 200) + (g.BatteryLineYOffset - topMid(0) - idiv(topEm(0) * 80, 200));
+                } else {
+                    meterY = topScaledY(g.BatteryLineYOffset);
+                }
+            }
+            ctx.fillRect(cx - idiv(meterW, 2) - 0.5, meterY - 0.5, meterW, 2);
         }
 
         // ---- Hour & minute hands ----
@@ -2662,7 +2822,7 @@ module.exports = function(minified) {
         "PreviewPlatformOverride",
         "ForegroundShape", "Roman", "EnableDate", "DateFormat", "DateLanguage",
         "EnableBattery", "EnableBatteryLine", "ShowBTQTIcons", "showMajorTick", "showMinorTick",
-        "SubDialChoice", "StepTarget", "TextRow1", "TextRow2", "SlotPlugin1", "SlotPlugin2", "SlotPlugin3", "SlotPlugin4", "SlotSep1", "SlotSep2", "SlotSep3", "SlotSep4", "SlotItemB1", "SlotItemB2", "SlotItemB3", "SlotItemB4", "SlotItemC1", "SlotItemC2", "SlotItemC3", "SlotItemC4", "ShowAMPM", "LeadingZero12", "LeadingZero24", "StepSeparator", "TopSlot1", "TopSlot2", "TopDate1", "TopDate2", "SlotText1", "SlotText2", "SlotText3", "SlotText4", "SlotLabel1", "SlotLabel3", "SlotLabel4", "TextRowDate1", "TextRowDate2", "PrecipInches", "showremoteAMPM", "UseWeather", "WeatherUnit", "ShowCurrent", "ShowForecast", "ShowAlert", "HourTicksOnly", "DigitSize", "InnerTickSize", "SubDialSize", "DateSize",
+        "SubDialChoice", "StepTarget", "TextRow1", "TextRow2", "SlotPlugin1", "SlotPlugin2", "SlotPlugin3", "SlotPlugin4", "SlotSep1", "SlotSep2", "SlotSep3", "SlotSep4", "SlotItemB1", "SlotItemB2", "SlotItemB3", "SlotItemB4", "SlotItemC1", "SlotItemC2", "SlotItemC3", "SlotItemC4", "ShowAMPM", "LeadingZero12", "LeadingZero24", "StepSeparator", "TopSlot1", "TopSlot2", "TopDate1", "TopDate2", "SlotText1", "SlotText2", "SlotText3", "SlotText4", "SlotLabel1", "SlotLabel3", "SlotLabel4", "TextRowDate1", "TextRowDate2", "PrecipInches", "showremoteAMPM", "UseWeather", "WeatherUnit", "ShowCurrent", "ShowForecast", "ShowAlert", "HourTicksOnly", "DigitSize", "InnerTickSize", "SubDialSize", "DateSize", "TopCompSize", "BottomCompSize",
         "MinuteHandThickness", "HourHandThickness", "MinuteCentreSize", "HourCentreSize",
         "InnerCentreSize", "BackSize", "BackLen",
         "ShadowOn", "BackgroundStyle", "ThemeSelect", "BackgroundColor1", "MinuteHandShadowColor", "MajorTickColor",

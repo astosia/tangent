@@ -146,6 +146,10 @@ typedef struct ClaySettings {
   uint8_t SubDialSize;
   // The date's size, % of the usual (DATE_SIZE_MIN-MAX): its bottom edge stays put
   uint8_t DateSize;
+  // The top and bottom complications' text size, % of the usual (COMP_SIZE_MIN-MAX): past what two
+  // lines leave room for, only the first line shows, centred where the two were
+  uint8_t TopCompSize;
+  uint8_t BottomCompSize;
 } __attribute__((__packed__)) ClaySettings;
 
 #define DIGIT_SIZE_DEFAULT 100
@@ -160,6 +164,9 @@ typedef struct ClaySettings {
 #define DATE_SIZE_DEFAULT 100
 #define DATE_SIZE_MIN 50
 #define DATE_SIZE_MAX 100
+#define COMP_SIZE_DEFAULT 100
+#define COMP_SIZE_MIN 100
+#define COMP_SIZE_MAX 200
 
 // Each complication slot's own custom text and time zone (SLOT_TOP1, SLOT_TOP2, SLOT_ROW1,
 // SLOT_ROW2), kept under their own key: with them ClaySettings would pass the 256-byte limit.
