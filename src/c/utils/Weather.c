@@ -2,126 +2,128 @@
 #include "Weather.h"
 
 
-static char* weather_conditions[] = {
-  "\U0000F07B", // 'unknown': 0,
-  "\U0000f00e", //thunderstorm with light rain: 1
-  "\U0000f02c", //thunderstorm with light rain: 2
-  "\U0000f010", //thunderstorm with rain: 3
-  "\U0000f02d", //thunderstorm with rain: 4
-  "\U0000f01e", //thunderstorm with heavy rain: 5
-  "\U0000f01e", //thunderstorm with heavy rain: 6
-  "\U0000f005", //light thunderstorm: 7
-  "\U0000f025", //light thunderstorm: 8
-  "\U0000f01e", //thunderstorm: 9
-  "\U0000f01e", //thunderstorm: 10
-  "\U0000f01e", //heavy thunderstorm: 11
-  "\U0000f01e", //heavy thunderstorm: 12
-  "\U0000f01e", //ragged thunderstorm: 13
-  "\U0000f01e", //ragged thunderstorm: 14
-  "\U0000f00e", //thunderstorm with light drizzle: 15
-  "\U0000f02c", //thunderstorm with light drizzle: 16
-  "\U0000f00e", //thunderstorm with drizzle: 17
-  "\U0000f02c", //thunderstorm with drizzle: 18
-  "\U0000f01d", //thunderstorm with heavy drizzle: 19
-  "\U0000f01d", //thunderstorm with heavy drizzle: 20
-  "\U0000f00b", //light intensity drizzle: 21
-  "\U0000f02b", //light intensity drizzle: 22
-  "\U0000f01c", //drizzle: 23
-  "\U0000f01c", //drizzle: 24
-  "\U0000f01a", //heavy intensity drizzle: 25
-  "\U0000f01a", //heavy intensity drizzle: 26
-  "\U0000f00b", //light intensity drizzle rain: 27
-  "\U0000f02b", //light intensity drizzle rain: 28
-  "\U0000f00b", //drizzle rain: 29
-  "\U0000f029", //drizzle rain: 30
-  "\U0000f019", //heavy intensity drizzle rain: 31
-  "\U0000f019", //heavy intensity drizzle rain: 32
-  "\U0000f01a", //shower rain and drizzle: 33
-  "\U0000f01a", //shower rain and drizzle: 34
-  "\U0000f01a", //heavy shower rain and drizzle: 35
-  "\U0000f01a", //heavy shower rain and drizzle: 36
-  "\U0000f00b", //shower drizzle: 37
-  "\U0000f02b", //shower drizzle: 38
-  "\U0000f01a", //light rain: 39
-  "\U0000f01a", //light rain: 40
-  "\U0000f019", //moderate rain: 41
-  "\U0000f019", //moderate rain: 42
-  "\U0000f019", //heavy intensity rain: 43
-  "\U0000f019", //heavy intensity rain: 44
-  "\U0000f019", //very heavy rain: 45
-  "\U0000f019", //very heavy rain: 46
-  "\U0000f018", //extreme rain: 47
-  "\U0000f018", //extreme rain: 48
-  "\U0000f017", //freezing rain: 49
-  "\U0000f017", //freezing rain: 50
-  "\U0000f01a", //light intensity shower rain: 51
-  "\U0000f01a", //light intensity shower rain: 52
-  "\U0000f01a", //shower rain: 53
-  "\U0000f01a", //shower rain: 54
-  "\U0000f01a", //heavy intensity shower rain: 55
-  "\U0000f01a", //heavy intensity shower rain: 56
-  "\U0000f018", //ragged shower rain: 57
-  "\U0000f018", //ragged shower rain: 58
-  "\U0000f00a", //light snow: 59
-  "\U0000f02a", //light snow: 60
-  "\U0000f01b", //Snow: 61
-  "\U0000f01b", //Snow: 62
-  "\U0000f076", //Heavy snow: 63
-  "\U0000f076", //Heavy snow: 64
-  "\U0000f017", //Sleet: 65
-  "\U0000f017", //Sleet: 66
-  "\U0000f0b2", //Light shower sleet: 67
-  "\U0000f0b4", //Light shower sleet: 68
-  "\U0000f0b5", //Shower sleet: 69
-  "\U0000f0b5", //Shower sleet: 70
-  "\U0000f006", //Light rain and snow: 71
-  "\U0000f026", //Light rain and snow: 72
-  "\U0000f017", //Rain and snow: 73
-  "\U0000f017", //Rain and snow: 74
-  "\U0000f00a", //Light shower snow: 75
-  "\U0000f02a", //Light shower snow: 76
-  "\U0000f00a", //Shower snow: 77
-  "\U0000f02a", //Shower snow: 78
-  "\U0000f076", //Heavy shower snow: 79
-  "\U0000f076", //Heavy shower snow: 80
-  "\U0000f003", //mist: 81
-  "\U0000f04a", //mist: 82
-  "\U0000f062", //Smoke: 83
-  "\U0000f062", //Smoke: 84
-  "\U0000f0b6", //Haze: 85
-  "\U0000f023", //Haze: 86
-  "\U0000f082", //sand/ dust whirls: 87
-  "\U0000f082", //sand/ dust whirls: 88
-  "\U0000f014", //fog: 89
-  "\U0000f014", //fog: 90
-  "\U0000f082", //sand: 91
-  "\U0000f082", //sand: 92
-  "\U0000f082", //dust: 93
-  "\U0000f082", //dust: 94
-  "\U0000f0c8", //volcanic ash: 95
-  "\U0000f0c8", //volcanic ash: 96
-  "\U0000f011", //squalls: 97
-  "\U0000f011", //squalls: 98
-  "\U0000f056", //tornado: 99
-  "\U0000f056", //tornado: 100
-  "\U0000f00d", //clear sky: 101
-  "\U0000f02e", //clear sky: 102
-  "\U0000f00c", //few clouds: 11-25%: 103
-  "\U0000f081", //few clouds: 11-25%: 104
-  "\U0000f002", //scattered clouds: 25-50%: 105
-  "\U0000f086", //scattered clouds: 25-50%: 106
-  "\U0000f041", //broken clouds: 51-84%: 107
-  "\U0000f041", //broken clouds: 51-84%: 108
-  "\U0000f013", //overcast clouds: 85-100%: 109
-  "\U0000f013", //overcast clouds: 85-100%: 110
-  "\U0000f056", //tornado: 111
-  "\U0000f01d", //storm-showers: 112
-  "\U0000f073", //hurricane: 113
-  "\U0000f076", //snowflake-cold: 114
-  "\U0000f072", //hot: 115
-  "\U0000f050", //windy: 116
-  "\U0000f015", //hail: 117
-  "\U0000f050", //strong-wind: 118
+// The weather icons, U+F000 + each byte (all in WeatherIcons' U+F0xx range): a byte each, rather
+// than a pointer and a 4-byte string each (aplite is short of memory)
+static const uint8_t weather_conditions[] = {
+  0x7B, // 'unknown': 0,
+  0x0E, //thunderstorm with light rain: 1
+  0x2C, //thunderstorm with light rain: 2
+  0x10, //thunderstorm with rain: 3
+  0x2D, //thunderstorm with rain: 4
+  0x1E, //thunderstorm with heavy rain: 5
+  0x1E, //thunderstorm with heavy rain: 6
+  0x05, //light thunderstorm: 7
+  0x25, //light thunderstorm: 8
+  0x1E, //thunderstorm: 9
+  0x1E, //thunderstorm: 10
+  0x1E, //heavy thunderstorm: 11
+  0x1E, //heavy thunderstorm: 12
+  0x1E, //ragged thunderstorm: 13
+  0x1E, //ragged thunderstorm: 14
+  0x0E, //thunderstorm with light drizzle: 15
+  0x2C, //thunderstorm with light drizzle: 16
+  0x0E, //thunderstorm with drizzle: 17
+  0x2C, //thunderstorm with drizzle: 18
+  0x1D, //thunderstorm with heavy drizzle: 19
+  0x1D, //thunderstorm with heavy drizzle: 20
+  0x0B, //light intensity drizzle: 21
+  0x2B, //light intensity drizzle: 22
+  0x1C, //drizzle: 23
+  0x1C, //drizzle: 24
+  0x1A, //heavy intensity drizzle: 25
+  0x1A, //heavy intensity drizzle: 26
+  0x0B, //light intensity drizzle rain: 27
+  0x2B, //light intensity drizzle rain: 28
+  0x0B, //drizzle rain: 29
+  0x29, //drizzle rain: 30
+  0x19, //heavy intensity drizzle rain: 31
+  0x19, //heavy intensity drizzle rain: 32
+  0x1A, //shower rain and drizzle: 33
+  0x1A, //shower rain and drizzle: 34
+  0x1A, //heavy shower rain and drizzle: 35
+  0x1A, //heavy shower rain and drizzle: 36
+  0x0B, //shower drizzle: 37
+  0x2B, //shower drizzle: 38
+  0x1A, //light rain: 39
+  0x1A, //light rain: 40
+  0x19, //moderate rain: 41
+  0x19, //moderate rain: 42
+  0x19, //heavy intensity rain: 43
+  0x19, //heavy intensity rain: 44
+  0x19, //very heavy rain: 45
+  0x19, //very heavy rain: 46
+  0x18, //extreme rain: 47
+  0x18, //extreme rain: 48
+  0x17, //freezing rain: 49
+  0x17, //freezing rain: 50
+  0x1A, //light intensity shower rain: 51
+  0x1A, //light intensity shower rain: 52
+  0x1A, //shower rain: 53
+  0x1A, //shower rain: 54
+  0x1A, //heavy intensity shower rain: 55
+  0x1A, //heavy intensity shower rain: 56
+  0x18, //ragged shower rain: 57
+  0x18, //ragged shower rain: 58
+  0x0A, //light snow: 59
+  0x2A, //light snow: 60
+  0x1B, //Snow: 61
+  0x1B, //Snow: 62
+  0x76, //Heavy snow: 63
+  0x76, //Heavy snow: 64
+  0x17, //Sleet: 65
+  0x17, //Sleet: 66
+  0xB2, //Light shower sleet: 67
+  0xB4, //Light shower sleet: 68
+  0xB5, //Shower sleet: 69
+  0xB5, //Shower sleet: 70
+  0x06, //Light rain and snow: 71
+  0x26, //Light rain and snow: 72
+  0x17, //Rain and snow: 73
+  0x17, //Rain and snow: 74
+  0x0A, //Light shower snow: 75
+  0x2A, //Light shower snow: 76
+  0x0A, //Shower snow: 77
+  0x2A, //Shower snow: 78
+  0x76, //Heavy shower snow: 79
+  0x76, //Heavy shower snow: 80
+  0x03, //mist: 81
+  0x4A, //mist: 82
+  0x62, //Smoke: 83
+  0x62, //Smoke: 84
+  0xB6, //Haze: 85
+  0x23, //Haze: 86
+  0x82, //sand/ dust whirls: 87
+  0x82, //sand/ dust whirls: 88
+  0x14, //fog: 89
+  0x14, //fog: 90
+  0x82, //sand: 91
+  0x82, //sand: 92
+  0x82, //dust: 93
+  0x82, //dust: 94
+  0xC8, //volcanic ash: 95
+  0xC8, //volcanic ash: 96
+  0x11, //squalls: 97
+  0x11, //squalls: 98
+  0x56, //tornado: 99
+  0x56, //tornado: 100
+  0x0D, //clear sky: 101
+  0x2E, //clear sky: 102
+  0x0C, //few clouds: 11-25%: 103
+  0x81, //few clouds: 11-25%: 104
+  0x02, //scattered clouds: 25-50%: 105
+  0x86, //scattered clouds: 25-50%: 106
+  0x41, //broken clouds: 51-84%: 107
+  0x41, //broken clouds: 51-84%: 108
+  0x13, //overcast clouds: 85-100%: 109
+  0x13, //overcast clouds: 85-100%: 110
+  0x56, //tornado: 111
+  0x1D, //storm-showers: 112
+  0x73, //hurricane: 113
+  0x76, //snowflake-cold: 114
+  0x72, //hot: 115
+  0x50, //windy: 116
+  0x15, //hail: 117
+  0x50, //strong-wind: 118
 };
 
 static char* wind_direction[] = {
@@ -196,10 +198,16 @@ static char* moon_phase[] ={
 };
 
 
+// (the text is valid until the next call: callers copy it straight away)
 const char* safe_weather_condition(int idx) {
-  int max = (int)(sizeof(weather_conditions) / sizeof(weather_conditions[0]));
-  if (idx < 0 || idx >= max) return weather_conditions[0]; // "unknown"
-  return weather_conditions[idx];
+  static char glyph[4];
+  int max = (int)sizeof(weather_conditions);
+  int low = weather_conditions[(idx < 0 || idx >= max) ? 0 : idx];   // (0: "unknown")
+  glyph[0] = (char)0xEF;   // U+F0xx in UTF-8
+  glyph[1] = (char)(0x80 | (low >> 6));
+  glyph[2] = (char)(0x80 | (low & 0x3F));
+  glyph[3] = 0;
+  return glyph;
 }
 const char* safe_wind_direction(int idx) {
   int max = (int)(sizeof(wind_direction) / sizeof(wind_direction[0]));

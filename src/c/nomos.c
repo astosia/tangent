@@ -1137,8 +1137,10 @@ static void prv_request_weather_update(void) {
   if (s_weather_response_timeout_timer) { app_timer_cancel(s_weather_response_timeout_timer); }
   s_weather_response_timeout_timer = app_timer_register(WEATHER_REFRESH_TIMEOUT_MS, prv_weather_refresh_timeout_callback, NULL);
 
-  DictionaryIterator *iter;
-  app_message_outbox_begin(&iter);
+  DictionaryIterator *iter = NULL;
+  // (if the outbox can't be had, e.g. a message is still in flight, there's no iterator to write
+  // to: the response timeout above clears the refreshing state and it's asked for again later)
+  if (app_message_outbox_begin(&iter) != APP_MSG_OK || !iter) return;
   dict_write_uint8(iter, 0, 0);
   app_message_outbox_send();
 }
@@ -1636,6 +1638,7 @@ static bool apply_colour_theme(const char *id, Tuple *shadow_t) {
 // AppMessage inbox handler
 // If text was cut short in the middle of a character (UTF-8: 2-4 bytes), drop the part left over,
 // so the font code never meets half a character
+__attribute__((unused))   // (not used on aplite, which draws without fctx or slots)
 static void prv_utf8_tidy(char *s) {
   size_t n = strlen(s);
   size_t start = n, floor = n < 4 ? 0 : n - 4;
@@ -3753,6 +3756,7 @@ static int prv_alert_icon_shift(void) {
 // round the edge). Worked out on each full redraw, before the layers that draw it.
 // How far down the date's top moves when it's made smaller (DateSize), so its bottom edge stays
 // put: its capitals end 85% of the em below fctx's "top" anchor. (Aplite's date doesn't scale.)
+__attribute__((unused))   // (not used on aplite, which draws without fctx or slots)
 static int prv_date_drop(void) {
   #ifdef PBL_PLATFORM_APLITE
   return 0;
@@ -3857,6 +3861,7 @@ static void draw_minor_tick(GContext *ctx, int angle, GColor border_color) {
 }
 
 ///////Roman numerals option
+__attribute__((unused))   // (not used on aplite, which draws without fctx or slots)
 static void get_digit_string(int i, bool roman, char *out, size_t out_size) {
   if (roman) {
     switch (i) {
@@ -5659,31 +5664,49 @@ static void prv_window_unload(Window *window) {
   }
 }
 
-static void prv_init(void) {
-  prv_load_settings();
-
+// Opens the inbox and outbox for messages from and to the phone. If that fails, nothing from the
+// phone (settings, weather) arrives at all: every message is refused ("nack"). So if it does fail
+// (memory, or the previous face's inbox still registered), it's tried again after 100ms, 200ms,
+// ... up to 10 times (about 5.5s in all), and logged.
+static int s_open_tries;
+static void prv_open_messages(void *data) {
   // The inbox is larger on emery/gabbro to fit the extra weather data (smaller buffers crashed).
   // The watch only ever sends the 1-byte weather request (see prv_request_weather_update).
   #if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
-  const uint32_t inbox_size = 2048;
+  static const uint32_t inbox_size = 2048;
   #elif defined(PBL_PLATFORM_APLITE)
   // aplite has only 24KB for everything. The biggest message it gets (the phone strips the
   // colour, phone-only and complication keys: aplite has the original fixed layout) is ~600 bytes.
-  const uint32_t inbox_size = 640;
+  static const uint32_t inbox_size = 640;
   #elif defined(PBL_PLATFORM_BASALT) || defined(PBL_PLATFORM_CHALK)
   // The other colour watches get the colours too: the biggest message (all settings + weather,
   // long custom texts and time zones in every slot; no plugin readings or extra items here) is
   // ~1100 bytes. Memory is tight here (fctx draws its text in bands when it's short of room).
-  const uint32_t inbox_size = 1280;
+  static const uint32_t inbox_size = 1280;
   #elif defined(PBL_PLATFORM_DIORITE)
   // the biggest message (no colours, plugin readings or extra items) is ~900 bytes
-  const uint32_t inbox_size = 1024;
+  static const uint32_t inbox_size = 1024;
   #else
   // flint: the biggest message (no colours, plugin readings or extra items) is ~900 bytes, as diorite.
-  const uint32_t inbox_size = 1152;
+  static const uint32_t inbox_size = 1152;
   #endif
   // Outbox: big enough for a timeline-log event (3 x int32); the weather ping is smaller.
-  app_message_open(inbox_size, dict_calc_buffer_size(3, sizeof(int32_t)));
+  // (dict_calc_buffer_size takes one size per value: given just one for 3 values, it read the
+  // other two from whatever was in the registers, and could ask for an outbox far too big to
+  // allocate, so that nothing opened: every message from the phone was refused)
+  AppMessageResult result = app_message_open(inbox_size,
+      dict_calc_buffer_size(3, sizeof(int32_t), sizeof(int32_t), sizeof(int32_t)));
+  if (result == APP_MSG_OK || result == APP_MSG_INVALID_STATE) return;   // (INVALID_STATE: already open)
+  if (++s_open_tries <= 10) {
+    APP_LOG(APP_LOG_LEVEL_WARNING, "messages: open failed (%d), trying again", (int)result);
+    app_timer_register(100 * s_open_tries, prv_open_messages, NULL);
+  }
+}
+
+static void prv_init(void) {
+  prv_load_settings();
+
+  prv_open_messages(NULL);
   app_message_register_inbox_received(prv_inbox_received_handler);
   #ifdef HAS_TIMELINE_PINS
   app_message_register_outbox_sent(prv_outbox_sent_handler);

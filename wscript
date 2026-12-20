@@ -21,6 +21,11 @@ def configure(ctx):
     Universal configuration: add your change prior to calling ctx.load('pebble_sdk').
     """
     ctx.load('pebble_sdk')
+    # Aplite has only 24KB for code, data and heap together: link-time optimisation makes its code
+    # smaller, leaving more heap
+    if 'aplite' in ctx.all_envs:
+        ctx.all_envs['aplite'].append_value('CFLAGS', ['-flto'])
+        ctx.all_envs['aplite'].append_value('LINKFLAGS', ['-flto'])
 
 
 def build(ctx):

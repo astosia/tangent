@@ -170,6 +170,10 @@ void edge_init(Edge* e, FPoint* top, FPoint* bottom) {
     }
 }
 
+#define FCTX_MIN_BAND_BW 8
+// (left free after the buffer: aplite may have under 1KB free while running, so the 1KB the
+// anti-aliased buffer leaves would mean no text at all there)
+#define FCTX_BW_RESERVE 256
 void fctx_init_context_bw(FContext* fctx, GContext* gctx) {
 
     GBitmap* frameBuffer = graphics_capture_frame_buffer(gctx);
@@ -177,11 +181,30 @@ void fctx_init_context_bw(FContext* fctx, GContext* gctx) {
         fctx->flag_bounds = gbitmap_get_bounds(frameBuffer);
         graphics_release_frame_buffer(gctx, frameBuffer);
 
-        fctx->flag_buffer = gbitmap_create_blank(fctx->flag_bounds.size, GBitmapFormat1Bit);
-        fctx->band_y = 0;   // tangent: never banded
-        fctx->band_h = fctx->flag_bounds.size.h;
+        // tangent: the 1-bit flag buffer is the screen's width by as many rows as there's memory for:
+        // the whole screen if possible (~3.4KB on aplite, diorite and flint), else halving down to
+        // FCTX_MIN_BAND_BW rows, each fill then drawn band by band (prv_fill_text in nomos.c), as
+        // for anti-aliasing. With no memory even for that, there's no buffer (and no gctx), and the
+        // caller skips its text for that frame rather than crashing.
+        fctx->band_y = 0;
         fctx->measuring = false;
-        CHECK(fctx->flag_buffer);
+        fctx->flag_buffer = NULL;
+        fctx->gctx = NULL;
+        int16_t w = fctx->flag_bounds.size.w;
+        int16_t rows = fctx->flag_bounds.size.h;
+#ifdef FCTX_TEST_BAND_ROWS
+        rows = FCTX_TEST_BAND_ROWS;   // (a test: bands as if memory were short)
+#endif
+        size_t row_bytes = (size_t)((w + 31) / 32) * 4;
+        while (!fctx->flag_buffer && rows >= FCTX_MIN_BAND_BW) {
+            // (checked first, so a failed allocation isn't left to the system to report)
+            if (heap_bytes_free() > row_bytes * rows + FCTX_BW_RESERVE) {
+                fctx->flag_buffer = gbitmap_create_blank(GSize(w, rows), GBitmapFormat1Bit);
+            }
+            if (!fctx->flag_buffer) rows /= 2;
+        }
+        fctx->band_h = fctx->flag_buffer ? rows : 0;
+        if (!fctx->flag_buffer) return;
 
         fctx->gctx = gctx;
         fctx->subpixel_adjust = -FIXED_POINT_SCALE / 2;
@@ -202,22 +225,26 @@ void fctx_plot_edge_bw(FContext* fctx, FPoint* a, FPoint* b) {
         edge_init(&edge, a, b);
     }
 
+    if (fctx->measuring) return;   // tangent: measuring a banded fill: the extent's all that's wanted
+
     uint8_t* data = gbitmap_get_data(fctx->flag_buffer);
     int16_t stride = gbitmap_get_bytes_per_row(fctx->flag_buffer);
     int16_t max_x = fctx->flag_bounds.size.w - 1;
-    int16_t max_y = fctx->flag_bounds.size.h - 1;
+    int16_t max_y = fctx->band_y + fctx->band_h - 1;   // tangent: this band's rows only
+    if (max_y > fctx->flag_bounds.size.h - 1) max_y = fctx->flag_bounds.size.h - 1;
 
-    while (edge.height > 0 && edge.y < 0) {
+    while (edge.height > 0 && (edge.y < 0 || edge.y < fctx->band_y)) {
         edge_step(&edge);
     }
 
     while (edge.height > 0 && edge.y <= max_y) {
+        int16_t y = edge.y - fctx->band_y;
         if (edge.x < 0) {
-            uint8_t* p = data + edge.y * stride;
+            uint8_t* p = data + y * stride;
             uint8_t mask = 1;
             *p ^= mask;
         } else if (edge.x <= max_x) {
-            uint8_t* p = data + edge.y * stride + edge.x / 8;
+            uint8_t* p = data + y * stride + edge.x / 8;
             uint8_t mask = 1 << (edge.x % 8);
             *p ^= mask;
         }
@@ -228,7 +255,8 @@ void fctx_plot_edge_bw(FContext* fctx, FPoint* a, FPoint* b) {
 
 static inline void fctx_plot_point_bw(FContext* fctx, int16_t x, int16_t y) {
     int16_t max_y = fctx->flag_bounds.size.h - 1;
-    if (y >= 0 && y < max_y) {
+    if (!fctx->measuring && y >= 0 && y < max_y && y >= fctx->band_y && y < fctx->band_y + fctx->band_h) {
+        y -= fctx->band_y;   // tangent: this band's rows only
         uint8_t* data = gbitmap_get_data(fctx->flag_buffer);
         int16_t stride = gbitmap_get_bytes_per_row(fctx->flag_buffer);
         int16_t max_x = fctx->flag_bounds.size.w - 1;
@@ -317,6 +345,8 @@ void fctx_end_fill_bw(FContext* fctx) {
     if (rowMax >= fctx->flag_bounds.size.h) rowMax = fctx->flag_bounds.size.h - 1;
     if (colMin < 0) colMin = 0;
     if (colMax >= fctx->flag_bounds.size.w) colMax = fctx->flag_bounds.size.w - 1;
+    if (rowMin < fctx->band_y) rowMin = fctx->band_y;   // tangent: this band's rows only
+    if (rowMax > fctx->band_y + fctx->band_h - 1) rowMax = fctx->band_y + fctx->band_h - 1;
 
     GBitmap* fb = graphics_capture_frame_buffer(fctx->gctx);
 
@@ -336,7 +366,7 @@ void fctx_end_fill_bw(FContext* fctx) {
         }
 #endif
         GBitmapDataRowInfo fbRowInfo = gbitmap_get_data_row_info(fb, row);
-        GBitmapDataRowInfo flagRowInfo = gbitmap_get_data_row_info(fctx->flag_buffer, row);
+        GBitmapDataRowInfo flagRowInfo = gbitmap_get_data_row_info(fctx->flag_buffer, row - fctx->band_y);
 #if defined(PBL_ROUND)
         int16_t spanMin = (fbRowInfo.min_x > colMin) ? fbRowInfo.min_x : colMin;
         int16_t spanMax = (fbRowInfo.max_x < colMax) ? fbRowInfo.max_x : colMax;
@@ -668,7 +698,7 @@ bool fctx_is_aa_enabled() {
 }
 
 int16_t fctx_band_rows(FContext* fctx) {
-    return fctx_is_aa_enabled() ? fctx->band_h : fctx->flag_bounds.size.h;
+    return fctx->band_h;   // tangent: anti-aliased or black & white, both may be banded
 }
 
 #else
@@ -680,7 +710,7 @@ fctx_plot_circle_func    fctx_plot_circle    = &fctx_plot_circle_bw;
 fctx_end_fill_func       fctx_end_fill       = &fctx_end_fill_bw;
 
 int16_t fctx_band_rows(FContext* fctx) {
-    return fctx->flag_bounds.size.h;   // tangent: black & white: never banded
+    return fctx->band_h;   // tangent: banded if there wasn't memory for the whole screen
 }
 
 #endif
