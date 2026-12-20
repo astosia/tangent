@@ -3125,9 +3125,11 @@ static void draw_hour_hand(GContext *ctx, int angle, int length, int back_length
   GPoint p3;
   GPoint p4;
 
-  // Bigger or smaller numerals reach further in or less far (their outer edge stays put): the hand
-  // keeps the gap to them it has at the usual size
+  // Bigger numerals reach further in (their outer edge stays put): the hand gets shorter to keep the
+  // gap to them it has at the usual size. Smaller ones don't make it longer, so it stays clearly
+  // shorter than the minute hand.
   int trim = prv_numeral_growth();
+  trim = trim > 0 ? trim : 0;
   length -= trim;
   rect_length_x += trim;
   rect_length_y += trim;

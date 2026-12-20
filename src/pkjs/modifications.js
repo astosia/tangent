@@ -2345,19 +2345,19 @@ module.exports = function(minified) {
             // as they grow, as far as the hands' centre and no further (with 2px to spare); the top
             // ones upwards first, as far as the 12 (nomos.c's prv_top_upper_limit)
             var hubTop = idiv(h, 2) - g.HourCentreOuterRadius - 2, hubBottom = idiv(h, 2) + g.HourCentreOuterRadius + 2;
-            var upper = 0;
+            var upperLimit = 0;
             if (!m.hourTicksOnly) {
                 var nBase = m.roman ? g.font_size_digits - g.romanadjust : g.font_size_digits;
                 var nEm = idiv(nBase * m.digitSize, 100);
                 var nRadius = idiv(w, 2) - g.digit_inset - (m.roman ? idiv(g.romanadjust, 2) : 0) - idiv((nEm - nBase) * 3, 8);
-                upper = idiv(h, 2) - nRadius + idiv(nEm * 3, 8);
+                upperLimit = idiv(h, 2) - nRadius + idiv(nEm * 3, 8);
             } else if (m.showMajorTick) {
                 var te = scaleInner(innerTickEndsUsual(-90));
-                upper = Math.round(Math.max(te[0].y, te[1].y));
+                upperLimit = Math.round(Math.max(te[0].y, te[1].y));
             }
-            if (m.showBtqtIcons) upper = Math.max(upper, g.BTIconRect[1] + 18);
-            upper += 5;
-            var upRoom = Math.max(0, topBandTop - upper);
+            if (m.showBtqtIcons) upperLimit = Math.max(upperLimit, g.BTIconRect[1] + 18);
+            upperLimit += 5;
+            var upRoom = Math.max(0, topBandTop - upperLimit);
             var downRoom = hubTop - topBandBottom;
             hubBottom = idiv(h, 2) + g.HourCentreOuterRadius + 5;   // (the text rows: 5px, as above the date)
             var bottomRoom = (g.seconds_circle_centre_y - halfStep - idiv(rowCap, 2)) - hubBottom;
@@ -2396,14 +2396,14 @@ module.exports = function(minified) {
             // (with the battery line under it), no bigger than the space between the 12 and there
             var lowest = hubTop;
             if (m.enableBatteryLine) lowest -= g.BatteryLineYOffset - topMid(0) - idiv(topEm(0) * 80, 200) + 2;
-            topOneMaxEm = idiv((lowest - upper) * 100, 80);
+            topOneMaxEm = idiv((lowest - upperLimit) * 100, 80);
             var oneSlot0 = (!m.slots[0] && m.slots[1]) ? 1 : 0;
             var oneEm = topEm(oneSlot0);
             oneEm = Math.min(idiv(oneEm * topPct, 100), topOneMaxEm);
             var oneHalf = idiv(oneEm * 80, 200);
             topOneY = idiv(topBandTop + topBandBottom, 2);
             if (topOneY + oneHalf > lowest) topOneY = lowest - oneHalf;
-            if (topOneY - oneHalf < upper) topOneY = upper + oneHalf;
+            if (topOneY - oneHalf < upperLimit) topOneY = upperLimit + oneHalf;
         }
         // (nomos.c's prv_top_text_em: the current weather alone in the first slot is a little bigger)
         var topTextEm = function(i) {
@@ -2601,7 +2601,7 @@ module.exports = function(minified) {
             var off = shift(origin, hs, hs);
             // nomos.c (prv_numeral_growth): the hand keeps the gap to the numerals it has at the usual size
             var baseEm = m.roman ? g.font_size_digits - g.romanadjust : g.font_size_digits;
-            var trim = (m.hourTicksOnly || m.aplite) ? 0 : idiv((idiv(baseEm * m.digitSize, 100) - baseEm) * 3, 4);
+            var trim = (m.hourTicksOnly || m.aplite) ? 0 : Math.max(0, idiv((idiv(baseEm * m.digitSize, 100) - baseEm) * 3, 4));   // (not longer for smaller numerals)
             var len = idiv(w, 3) - (roundFg ? g.analogue_hand_a : g.analogue_hand_c) - trim;
             var p1 = polarPoint(origin, hourAngle24 + 180, m.backLen);
             var p2 = handEnd(origin, hourAngle24, len, g.hour_hand_p2x + trim, g.hour_hand_p2y + trim, g.corner_radius_hourhand);
@@ -2788,6 +2788,31 @@ module.exports = function(minified) {
             drawPreviewUnsafe();
         } catch (err) {
             console.error("Preview failed to draw:", err);
+            // (and say so on the preview itself, where it can be seen on a phone)
+            try {
+                previewInstances.forEach(function(inst) {
+                    var c = inst.canvas, ctx = c && c.getContext && c.getContext("2d");
+                    if (!ctx) return;
+                    ctx.save();
+                    ctx.setTransform(1, 0, 0, 1, 0, 0);
+                    var size = Math.max(10, Math.round(c.width / 22));
+                    ctx.font = size + "px sans-serif";
+                    ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
+                    ctx.fillRect(0, c.height - size * 5, c.width, size * 5);
+                    ctx.fillStyle = "#ff6060";
+                    var text = "Preview error: " + (err && (err.message || err)) +
+                               (err && err.stack ? " @ " + String(err.stack).split("\n").slice(0, 2).join(" ") : "");
+                    var words = text.split(" "), line = "", y = c.height - size * 4;
+                    words.forEach(function(word) {
+                        if (ctx.measureText(line + word).width > c.width - 8 && line) {
+                            ctx.fillText(line, 4, y); y += size; line = "";
+                        }
+                        line += word + " ";
+                    });
+                    ctx.fillText(line, 4, y);
+                    ctx.restore();
+                });
+            } catch (e) { /* nothing more to do */ }
         }
     };
 
@@ -2923,6 +2948,249 @@ module.exports = function(minified) {
         setPicColours(defaultPicColours(info));
         rememberPicColours();
         drawPreview();
+    };
+
+    // ---- Tabs ----
+    // The settings are split into tabs (a bar under the pinned preview), one group shown at a time.
+    // Each setting goes with the heading above it (or, before a section's first heading, with that
+    // heading). Tabs hide with their own class, so Clay's hide/show (the rules above) still work
+    // within a tab. Only the last Save button is kept, at the end of whichever tab is open.
+    var TABS = [
+        { name: "Dial", heads: ["Features", "Timezone options"] },
+        { name: "Hands", heads: ["Second hand options", "Analogue Hand Style"] },
+        { name: "Weather", heads: ["Weather"] },
+        { name: "Complications", heads: ["Complications & Sub-dial", "Top complications", "Bottom complications"] },
+        { name: "Colours", heads: ["Colours", "Custom Colours"] }
+    ];
+    var initTabs = function() {
+        var form = document.getElementById ? document.getElementById("main-form") : null;
+        if (!form || !form.querySelectorAll) return;
+        var tabOfHeading = function(el) {
+            var text = (el.textContent || "").trim().toLowerCase();
+            for (var t = 0; t < TABS.length; t++) {
+                for (var h = 0; h < TABS[t].heads.length; h++) {
+                    if (TABS[t].heads[h].toLowerCase() === text) return t;
+                }
+            }
+            return -1;
+        };
+        // The sub-dial and date options move to the top of the Complications tab, under their own
+        // heading, before the top complications
+        var compsHeading = [].slice.call(form.querySelectorAll(".component-heading")).filter(function(h) {
+            return /^top complications$/i.test((h.textContent || "").trim());
+        })[0];
+        if (compsHeading && typeof config.getAllItems === "function") {
+            var heading = document.createElement("div");
+            heading.className = "component component-heading";
+            var h4 = document.createElement("h4");
+            h4.textContent = "Complications & Sub-dial";
+            heading.appendChild(h4);
+            compsHeading.parentNode.insertBefore(heading, compsHeading);
+            ["SubDialChoice", "SubDialSize", "StepTarget", "EnableDate", "DateLanguage", "DateFormat", "DateSize"].forEach(function(key) {
+                config.getAllItems().forEach(function(item) {   // (SubDialChoice is two items, by watch)
+                    var el = item && item.messageKey === key && item.$element && item.$element[0];
+                    if (el) compsHeading.parentNode.insertBefore(el, compsHeading);
+                });
+            });
+            // ...in a section of their own with the complications, so the heading is a section's
+            // first, as at the top of the other tabs (Clay's darker heading bar)
+            var own = document.createElement("div");
+            own.className = "section";
+            var oldSection = heading.parentNode;
+            oldSection.parentNode.insertBefore(own, oldSection.nextSibling);
+            var node = heading;
+            while (node) {
+                var next = node.nextSibling;
+                if (node !== heading && node.classList && node.classList.contains("component-heading") &&
+                    !/^(top|bottom) complications$/i.test((node.textContent || "").trim())) break;
+                own.appendChild(node);
+                node = next;
+            }
+        }
+
+        var sections = [].slice.call(form.querySelectorAll(".section"));
+        var tagged = [];   // [{ el, tab }]
+        sections.forEach(function(section) {
+            var comps = [].slice.call(section.children);
+            var tab = -1;
+            comps.some(function(c) {   // (what comes before the first heading goes with it)
+                if (c.classList.contains("component-heading")) { tab = tabOfHeading(c); return tab >= 0; }
+                return false;
+            });
+            comps.forEach(function(c) {
+                if (c.classList.contains("component-heading")) {
+                    var t = tabOfHeading(c);
+                    if (t >= 0) tab = t;
+                }
+                if (c.classList.contains("component-submit")) return;
+                tagged.push({ el: c, tab: tab });
+            });
+        });
+        if (!tagged.length) return;
+        // The Hands tab starts with the hand style section, under its heading: first moving the
+        // hands aside (which sits with the complications' options, but belongs with the hands),
+        // then the hand style itself; the second hand options follow
+        var styleHeading = null;
+        tagged.forEach(function(t) {
+            if (t.el.classList.contains("component-heading") && /^analogue hand style$/i.test((t.el.textContent || "").trim())) styleHeading = t.el;
+        });
+        var styleSection = styleHeading && styleHeading.parentNode;
+        var afterHeading = styleHeading && styleHeading.nextSibling;
+        ["ShakeToParkHands", "ParkHandsSeconds"].forEach(function(key) {
+            var item = config.getItemByMessageKey(key);
+            var el = item && item.$element && item.$element[0];
+            tagged.forEach(function(t) { if (t.el === el) t.tab = 1; });
+            if (el && styleSection) styleSection.insertBefore(el, afterHeading);
+        });
+        if (styleSection) {   // (before the section holding the second hand options)
+            var firstHands = null;
+            tagged.forEach(function(t) { if (!firstHands && t.tab === 1 && t.el.parentNode !== styleSection) firstHands = t.el.parentNode; });
+            if (firstHands && firstHands.parentNode === styleSection.parentNode) {
+                styleSection.parentNode.insertBefore(styleSection, firstHands);
+                sections = [].slice.call(form.querySelectorAll(".section"));
+            }
+        }
+        var submits = [].slice.call(form.querySelectorAll(".component-submit"));
+        submits.forEach(function(c, k) { if (k < submits.length - 1) c.classList.add("tangent-tab-off"); });
+
+        var style = document.createElement("style");
+        style.textContent =
+            ".tangent-tab-off { display: none !important; }" +
+            ".tangent-tabs { display: flex; width: 100%; overflow-x: auto; scrollbar-width: none; margin-top: 8px;" +
+            "  border-top: 1px solid #484848; }" +
+            ".tangent-tabs::-webkit-scrollbar { display: none; }" +
+            ".tangent-tabs button { flex: 1 1 auto; width: auto !important; min-width: 0 !important; height: auto !important;" +
+            "  line-height: 1.2 !important; margin: 0 !important; padding: 11px 6px 8px; background: none !important;" +
+            "  border: 0; border-radius: 0; border-bottom: 3px solid transparent; box-shadow: none; color: #bbb;" +
+            "  font: inherit; font-size: 15px; text-transform: none; white-space: nowrap; }" +
+            ".tangent-tabs button.on { color: #fff; border-bottom-color: #ff4700; }";
+        document.head.appendChild(style);
+
+        // The bar goes in the pinned preview, so it stays on screen; if the preview couldn't be
+        // pinned, it's pinned on its own at the top of the settings
+        var pinned = null;
+        previewInstances.forEach(function(p) { if (p.pinned) pinned = p.canvas; });
+        while (pinned && pinned.parentNode !== form) pinned = pinned.parentNode;
+        var bar = document.createElement("div");
+        bar.className = "tangent-tabs";
+        bar.setAttribute("role", "tablist");
+        var marker = document.createElement("div");   // where the settings start, for scrolling back to
+        if (pinned) {
+            pinned.style.flexDirection = "column";
+            pinned.style.alignItems = "center";
+            pinned.style.paddingBottom = "0";
+            pinned.appendChild(bar);
+            form.insertBefore(marker, pinned);
+        } else {
+            var holder = document.createElement("div");
+            holder.style.position = "-webkit-sticky";
+            holder.style.position = "sticky";
+            holder.style.top = "0";
+            holder.style.zIndex = "50";
+            holder.style.background = "#333333";
+            holder.appendChild(bar);
+            form.insertBefore(holder, sections[0]);
+            form.insertBefore(marker, holder);
+        }
+
+        var buttons = TABS.map(function(t, i) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.textContent = t.name;
+            b.setAttribute("role", "tab");
+            b.addEventListener("click", function() { select(i, true); });
+            bar.appendChild(b);
+            return b;
+        });
+        var select = function(i, byUser) {
+            buttons.forEach(function(b, k) {
+                b.classList.toggle("on", k === i);
+                b.setAttribute("aria-selected", k === i ? "true" : "false");
+            });
+            tagged.forEach(function(t) { t.el.classList.toggle("tangent-tab-off", t.tab !== i); });
+            sections.forEach(function(section) {   // (no empty section boxes)
+                var any = tagged.some(function(t) { return t.tab === i && t.el.parentNode === section; });
+                section.classList.toggle("tangent-tab-off", !any);
+            });
+            try { window.localStorage.setItem("tangentTab", String(i)); } catch (e) { /* in memory only */ }
+            if (byUser) {   // back to the start of the tab, if scrolled past it
+                var top = marker.getBoundingClientRect().top + (window.pageYOffset || 0);
+                if ((window.pageYOffset || 0) > top) window.scrollTo(0, top);
+            }
+        };
+        // A tab with nothing to show on this watch (aplite's complications) is left out
+        var offered = TABS.map(function(t, i) {
+            return tagged.some(function(x) {
+                return x.tab === i && !x.el.classList.contains("hide") && !x.el.classList.contains("component-heading");
+            });
+        });
+        buttons.forEach(function(b, i) { if (!offered[i]) b.style.display = "none"; });
+        var first = 0;
+        try {
+            var saved = parseInt(window.localStorage.getItem("tangentTab"), 10);
+            if (saved >= 0 && saved < TABS.length && offered[saved]) first = saved;
+        } catch (e) { /* start on Dial */ }
+        select(first, false);
+
+        // Landscape on a phone (wider than tall, and short): the page has hardly any height, so the
+        // pinned preview moves to a column of its own on the left, and the tabs are pinned at the
+        // top of the settings beside it. Back as it was when the phone turns upright.
+        if (!pinned) return;
+        var side = null;   // the tabs' pinned holder, in landscape
+        var landscape = false;
+        var toLandscape = function() {
+            var body = document.body;
+            var holder = pinned.firstChild;   // (the canvas's box: the preview and its size icon)
+            var width = Math.min(Math.round(window.innerWidth * 0.4), (holder ? holder.offsetWidth : 140) + 56);
+            pinned.dataset.portraitStyle = pinned.getAttribute("style") || "";
+            pinned.style.position = "fixed";
+            pinned.style.left = "0";
+            pinned.style.top = "0";
+            pinned.style.bottom = "0";
+            pinned.style.width = width + "px";
+            pinned.style.margin = "0";
+            pinned.style.padding = "8px 0";
+            pinned.style.justifyContent = "center";
+            pinned.style.boxShadow = "2px 0 6px rgba(0, 0, 0, 0.5)";
+            pinned.style.overflowY = "auto";
+            body.dataset.portraitPadding = body.style.paddingLeft || "";
+            var bodyLeft = parseFloat(window.getComputedStyle(body).paddingLeft) || 0;
+            body.style.paddingLeft = (width + bodyLeft) + "px";
+            if (!side) {
+                side = document.createElement("div");
+                side.style.position = "-webkit-sticky";
+                side.style.position = "sticky";
+                side.style.top = "0";
+                side.style.zIndex = "50";
+                side.style.background = window.getComputedStyle(body).backgroundColor || "#333333";
+                side.style.boxShadow = "0 2px 6px rgba(0, 0, 0, 0.5)";
+            }
+            side.style.marginLeft = "-" + bodyLeft + "px";
+            side.style.marginRight = "-" + (parseFloat(window.getComputedStyle(body).paddingRight) || 0) + "px";
+            form.insertBefore(side, pinned);
+            side.appendChild(bar);
+            bar.style.marginTop = "0";
+            bar.style.borderTop = "0";
+        };
+        var toPortrait = function() {
+            var body = document.body;
+            pinned.setAttribute("style", pinned.dataset.portraitStyle || "");
+            body.style.paddingLeft = body.dataset.portraitPadding || "";
+            pinned.appendChild(bar);
+            bar.style.marginTop = "";
+            bar.style.borderTop = "";
+            if (side && side.parentNode) side.parentNode.removeChild(side);
+        };
+        var layout = function(force) {
+            var want = window.innerWidth > window.innerHeight && window.innerHeight <= 500;
+            if (landscape && (!want || force)) { toPortrait(); landscape = false; }   // (force: re-measure)
+            if (want && !landscape) { toLandscape(); landscape = true; }
+        };
+        layout();
+        window.addEventListener("resize", function() { layout(); });
+        // (tapping the preview changes its size: the column follows)
+        pinned.addEventListener("click", function() { setTimeout(function() { layout(true); }, 50); });
+        window.addEventListener("orientationchange", function() { setTimeout(layout, 200); });
     };
 
     var initPreview = function() {
@@ -3167,8 +3435,82 @@ module.exports = function(minified) {
         setTimeout(stop, 3100);
     };
 
+    // Scrolling past a slider mustn't move it. On Android, Chrome's slider jumps to wherever a finger
+    // lands on its track, before it can tell a scroll from a tap, so starting a scroll on a slider
+    // moved it. iPhones don't: WebKit only drags a slider from a touch that starts on its thumb, and
+    // a tap on the track only counts once it's a tap (on lift). So on Android the sliders do the same
+    // as there: Chrome's slider takes no touches itself (pointer-events: none), and its box handles
+    // them instead:
+    //  - a touch on the thumb drags it once it moves sideways (and scrolls the page if up or down)
+    //  - a tap on the track moves the slider there when the finger lifts
+    //  - anything else (a scroll starting on the track) only scrolls
+    // iPhones keep their own sliders as they are.
+    var SLIDER_SLOP = 8;   // px a finger may move and still be a tap (Android's touch slop)
+    var sliderLikeIOS = function() {
+        if (!/Android/i.test(navigator.userAgent || '')) return;
+        if (typeof config.getAllItems !== 'function') return;
+        var style = document.createElement('style');
+        style.textContent = '.component-slider input[type=range] { pointer-events: none; }' +
+                            '.component-slider .input { touch-action: pan-y; }';
+        document.head.appendChild(style);
+        config.getAllItems().forEach(function(item) {
+            if (!item || !item.config || item.config.type !== 'slider') return;
+            var range = inputOf(item);
+            var box = range && range.parentNode;
+            if (!box || !box.addEventListener) return;
+            var min = parseFloat(range.min) || 0, max = parseFloat(range.max), step = parseFloat(range.step) || 1;
+            if (!(max > min)) return;
+            // where the thumb's centre is, and the value at a finger's x (the thumb is as wide as the slider is tall)
+            var geometry = function() {
+                var r = range.getBoundingClientRect();
+                return { left: r.left + r.height / 2, span: Math.max(1, r.width - r.height), half: r.height / 2 };
+            };
+            var valueAt = function(x) {
+                var g = geometry();
+                var f = Math.max(0, Math.min(1, (x - g.left) / g.span));
+                var v = min + Math.round(f * (max - min) / step) * step;
+                return Math.max(min, Math.min(max, parseFloat(v.toFixed(6))));
+            };
+            var setTo = function(v) { if (item.get() !== v) item.set(v); };
+            var touch = null;
+            box.addEventListener('touchstart', function(e) {
+                var t = e.touches && e.touches.length === 1 ? e.touches[0] : null;
+                if (!t) { touch = null; return; }
+                var g = geometry();
+                var thumb = g.left + g.span * (item.get() - min) / (max - min);
+                touch = { x: t.clientX, y: t.clientY, offset: t.clientX - thumb,
+                          onThumb: Math.abs(t.clientX - thumb) <= g.half + SLIDER_SLOP, mode: null };
+            }, { passive: true });
+            box.addEventListener('touchmove', function(e) {
+                var t = e.touches && e.touches[0];
+                if (!touch || !t || touch.mode === 'scroll') return;
+                var dx = Math.abs(t.clientX - touch.x), dy = Math.abs(t.clientY - touch.y);
+                if (!touch.mode) {
+                    if (dx <= SLIDER_SLOP && dy <= SLIDER_SLOP) return;
+                    touch.mode = (touch.onThumb && dx >= dy) ? 'drag' : 'scroll';
+                }
+                if (touch.mode === 'drag') {
+                    if (e.cancelable) e.preventDefault();   // (the page stays put while dragging)
+                    setTo(valueAt(t.clientX - touch.offset));
+                }
+            }, { passive: false });
+            box.addEventListener('touchend', function(e) {
+                if (touch && !touch.mode) {   // a tap: the slider goes to where it was tapped
+                    setTo(valueAt(touch.onThumb ? touch.x - touch.offset : touch.x));
+                    if (e.cancelable) e.preventDefault();   // (no click after it)
+                }
+                touch = null;
+            });
+            box.addEventListener('touchcancel', function() { touch = null; });
+            // The slider sits in a <label>: a click on its box would otherwise focus the number box
+            // beside the slider's name (and bring up the keyboard)
+            box.addEventListener('click', function(e) { e.preventDefault(); });
+        });
+    };
+
     config.on(config.EVENTS.AFTER_BUILD, function () {
         built = true;
+        try { sliderLikeIOS(); } catch (e) { console.log('sliders: ' + e); }
         if (!slotPluginsOffered) {
             SLOTS.forEach(function(slot) {
                 var select = inputOf(config.getItemByMessageKey(slot.key));
@@ -3278,6 +3620,7 @@ module.exports = function(minified) {
         initPresetLoaders();
 
         initPreview();
+        try { initTabs(); } catch (e) { console.error("Couldn't add the tabs:", e); }
         guardAgainstFormRestore();
     });
 };

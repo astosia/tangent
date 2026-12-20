@@ -214,7 +214,7 @@ module.exports = [
         "messageKey": "SubDialChoice",
         "capabilities": ["HEALTH"],
         "defaultValue": 0,
-        "label": "SUB DIAL OPTION",
+        "label": "Sub-dial Option",
         "description": "Choose what to show on the sub-dial. With it off, you can show two rows of text in its place (below)",
         "options": [
             { "label": "Off, don't show sub-dial", "value": 0 },
@@ -233,7 +233,7 @@ module.exports = [
         "messageKey": "SubDialChoice",
         "capabilities": ["NOT_HEALTH"],
         "defaultValue": 0,
-        "label": "SUB DIAL OPTION",
+        "label": "Sub-dial Option",
         "description": "Choose what to show on the sub-dial. With it off, you can show two rows of text in its place (below)",
         "options": [
             { "label": "Off, don't show sub-dial", "value": 0 },

@@ -1,7 +1,7 @@
 {
   "name": "tangent",
   "author": "astosia",
-  "version": "5.4.0",
+  "version": "5.5.0",
   "keywords": [
     "pebble",
     "watchface",
@@ -21,7 +21,7 @@
     "pebble-fctx-compiler": "^1.2.2"
   },
   "pebble": {
-    "displayName": "tangent",
+    "displayName": "tangent-alpha",
     "uuid": "9c40a779-9f1f-41d7-94f0-c237cffcad2d",
     "sdkVersion": "3",
     "manifestVersion": 2,
